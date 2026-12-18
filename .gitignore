@@ -1,0 +1,15 @@
+/target
+/web/dist
+/web/static
+**/*.rs.bak
+*.env
+.env
+.env.local
+*.db
+*.sqlite
+*.sqlite3
+OPENCODE-SECURITY-*/
+.nocomponents.lock
+.DS_Store
+Thumbs.db
+.vscode/

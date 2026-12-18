@@ -1,0 +1,9 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "OpenCode HTTP API (snapshot placeholder)",
+    "version": "2.5.1",
+    "description": "Substitua este placeholder pelo snapshot real de https://opencode.ai/docs/openapi.json antes de compilar os testes de contrato. Veja scripts/fetch_openapi.sh."
+  },
+  "paths": {}
+}

@@ -1,0 +1,9 @@
+[tools]
+tailwindcss = "4.3.0"
+
+[watch]
+watch = ["src", "static"]
+
+[serve]
+addresses = ["127.0.0.1"]
+port = 5173
