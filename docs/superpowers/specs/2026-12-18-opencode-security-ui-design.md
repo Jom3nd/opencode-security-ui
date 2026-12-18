@@ -66,6 +66,8 @@ Componentes previstos: `button`, `card`, `input`, `textarea`, `label`, `select`,
 
 ### OpenCode V2
 
+**Compatibilidade da primeira versão (decisão do projetista):** o alvo testado é OpenCode `v2.5.1`, disponível no ambiente, com `opencode-security` no commit `86c6691697ded6c6500df83ea21569dfa175a964`. Os fixtures e o cliente seguirão um snapshot do OpenAPI dessa versão, versionado no projeto. Outras versões podem funcionar por compatibilidade, mas não serão anunciadas como suportadas sem testes; mudanças incompatíveis de schema produzem erro explícito, não uma camada de compatibilidade especulativa.
+
 A fonte da integração é `https://opencode.ai/docs/openapi.json`. Os endpoints principais são:
 
 - conexão e catálogo: `GET /api/info`, `GET /api/command`, `GET /api/integration`, `GET /api/provider`, `GET /api/model`;
@@ -124,7 +126,7 @@ Rotas internas planejadas:
 - `GET /api/runs/:id/report/:kind`, com `kind` restrito a Markdown, JSONL, SARIF, stamp ou patch conhecido;
 - `GET /api/events`, um SSE same-origin alimentado pelo event stream upstream.
 
-A URL do OpenCode usa configuração de ambiente do servidor (`OPENCODE_URL`, com default local documentado) e token opcional (`OPENCODE_TOKEN`). O token nunca vai ao WASM. Chaves de provedores são enviadas somente pela rota same-origin de configuração, em loopback, encaminhadas ao endpoint de integração e descartadas; não são persistidas nem registradas.
+**Topologia da primeira versão (decisão do projetista):** OpenCode, Axum, navegador e repositórios analisados ficam na mesma máquina. `OPENCODE_URL` aceita apenas endereços loopback (`localhost`, `127.0.0.1` ou `::1`), com token opcional em `OPENCODE_TOKEN`; servidores remotos não são suportados nesta entrega. Assim, todos os paths e artefatos pertencem ao mesmo filesystem e nenhuma chave atravessa a rede externa. O token nunca vai ao WASM. Chaves de provedores são enviadas somente pela rota same-origin de configuração, em loopback, encaminhadas ao endpoint de integração e descartadas; não são persistidas nem registradas. Suporte remoto futuro exigiria TLS, autenticação e outro modelo de paths, e não deve ser simulado pela configuração atual.
 
 ### 7.3 Ciclo de uma execução
 
@@ -134,10 +136,16 @@ A URL do OpenCode usa configuração de ambiente do servidor (`OPENCODE_URL`, co
 4. Persiste o registro local e envia o comando correspondente por `session.command`.
 5. Eventos atualizam o estado. Não existe progresso inventado: o spinner é indeterminado e as fases exibidas derivam de eventos/mensagens reais.
 6. Formulários e permissões pendentes aparecem em diálogos. A pessoa pode responder, autorizar `once`/`always` ou rejeitar. `always` exige confirmação adicional e nunca é default.
-7. Ao concluir, o backend localiza os novos artefatos do run, associa o diretório ao histórico e lê os dados de verificação.
-8. Falha de descoberta de artefatos não apaga nem invalida a sessão; a UI informa que a execução terminou, mas o relatório não foi localizado.
+7. Ao concluir, o backend aplica a regra de artefatos da operação, associa os produtos ao histórico e lê os dados disponíveis.
+8. Falha de descoberta de artefatos não apaga nem invalida a sessão; a UI informa o resultado da execução e a indisponibilidade separadamente.
 
-### 7.4 Estados de execução
+### 7.4 Contrato de artefatos por operação
+
+- **Repositório, mudanças e dependências:** esperam um novo diretório `OPENCODE-SECURITY-<timestamp>/` com `OPENCODE-SECURITY-RESULTS.md`, `.jsonl`, `.sarif` e stamp de revisão. A associação considera o repositório, o horário de início e o caminho confirmado nas mensagens; não escolhe cegamente o diretório mais recente. Se o diretório esperado não for localizado, o run usa `report_missing`.
+- **Patches:** não criam um relatório-base novo. A UI exige a seleção de um relatório existente e envia seu diretório junto da seleção (`all`, `high` ou IDs), evitando o fallback implícito para o relatório mais recente. Os produtos esperados ficam em `<PROD>/patches/`: `PATCHES.md`, `patches.jsonl`, `F<n>.patch` e `F<n>.md`. Um preflight `stale`, uma recusa ou um lote sem patch escrito são resultados possíveis, não `report_missing`; a tela mostra a mensagem da sessão e o relatório de origem. Se a sessão indicar artefatos que não puderem ser lidos, a disponibilidade fica marcada como erro separado.
+- **Threat intel:** atualiza o pacote instalado e não gera relatório nem diretório de produtos. Sucesso é o resultado real da sessão/comando; o histórico mostra a mensagem `old -> new` quando fornecida e nunca abre uma tela de relatório vazia.
+
+### 7.5 Estados de execução
 
 `draft` existe apenas no formulário. O histórico usa:
 
@@ -147,11 +155,11 @@ A URL do OpenCode usa configuração de ambiente do servidor (`OPENCODE_URL`, co
 - `succeeded`: execução OpenCode concluída com sucesso;
 - `failed`: erro de execução, comando ou transporte;
 - `interrupted`: cancelamento confirmado;
-- `report_missing`: terminou, mas nenhum artefato foi associado.
+- `report_missing`: somente para repositório/mudanças/dependências que terminaram sem o relatório-base esperado.
 
-O status de execução é separado do status de verificação do relatório (`verified`/`unverified`). Um scan pode terminar com sucesso e ainda ter verificação não confirmada; isso deve estar explícito.
+O status de execução é separado do status de verificação do relatório (`verified`/`unverified`) e da disponibilidade de artefatos. Um scan pode terminar com sucesso e ainda ter verificação não confirmada; isso deve estar explícito.
 
-### 7.5 Histórico
+### 7.6 Histórico
 
 SQLite local, por `rusqlite`, guarda apenas metadados: ID interno, session ID, path do repositório, operação, argumentos não secretos, esforço, timestamps, estado, report path opcional, erro redigido e contadores extraídos dos artefatos.
 
@@ -253,8 +261,8 @@ Depois de salvar, o campo de chave é limpo. A UI mostra somente estado de conex
 
 ## 11. Validação e testes
 
-- Unitários: construção dos cinco comandos, validação de argumentos, transições de estado, filtros, associação de artefatos, redação de segredos e prevenção de path traversal.
-- Contrato: servidor OpenCode falso cobrindo criação de sessão, command, SSE com desconexão, ressincronização, formulários, permissões e leitura de relatórios.
+- Unitários: construção dos cinco comandos (incluindo o relatório explícito de patches), validação de argumentos, transições de estado, filtros, regras de artefatos por operação, redação de segredos, rejeição de URLs não-loopback e prevenção de path traversal.
+- Contrato: servidor OpenCode falso baseado no snapshot `v2.5.1`, cobrindo criação de sessão, command, SSE com desconexão, ressincronização, formulários, permissões, leitura de relatórios, refresh sem artefatos e patch sobre relatório existente.
 - Frontend: formulários dinâmicos, estados vazio/offline/loading/erro, diálogos por teclado e renderização de severidades/verificação.
 - Integração: fluxo completo contra mock, sem exigir chave ou executar um scan real.
 - Verificação obrigatória: formatação, testes Rust, Clippy e build de produção Trunk/Axum.
