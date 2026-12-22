@@ -4,6 +4,7 @@ members = [
     "crates/shared",
     "crates/server",
     "web",
+    "src-tauri",
 ]
 
 [workspace.package]

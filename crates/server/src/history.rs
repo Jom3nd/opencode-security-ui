@@ -1,203 +1,224 @@
-use crate::error::{Result, ServerError};
-use opencode_security_shared::{
-    ArtifactKind, CreateRunRequest, Effort, Operation, PatchSelection, RunFilter, RunRecord, RunState,
-};
-use rusqlite::{params, Connection};
-use std::path::Path;
+//! Persistência do histórico de execuções (§7.6).
+//! Armazena apenas metadados — nunca chaves, tokens, logs integrais ou código.
+//! Implementado como arquivo JSON (substituto puro-Rust do SQLite, já que não
+//! há compilador C disponível no ambiente de build).
+
+use crate::error::ServerError;
+use opencode_security_shared::{RunFilter, RunRecord, RunState};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::RwLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+fn now_millis() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// Arquivo único que guarda todos os registros de histórico como um JSON array.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct HistoryFile {
+    runs: Vec<RunRecord>,
+}
+
+/// Registro de histórico com campos de contagem de findings extraídos dos
+/// artefatos (§7.6).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HistorySummary {
+    pub id: String,
+    pub session_id: String,
+    pub repository_path: String,
+    pub operation: opencode_security_shared::operation::Operation,
+    pub state: RunState,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub report_path: Option<String>,
+    pub error: Option<String>,
+    pub findings_by_severity: Option<String>,
+}
+
+impl From<&RunRecord> for HistorySummary {
+    fn from(r: &RunRecord) -> Self {
+        Self {
+            id: r.id.clone(),
+            session_id: r.session_id.clone(),
+            repository_path: r.repository_path.clone(),
+            operation: r.operation,
+            state: r.state,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+            report_path: r.report_path.clone(),
+            error: r.error.clone(),
+            findings_by_severity: r.findings_by_severity.clone(),
+        }
+    }
+}
+
+/// Loja de histórico durável em arquivo JSON.
 pub struct History {
-    conn: Connection,
+    path: PathBuf,
+    runs: RwLock<Vec<RunRecord>>,
 }
 
 impl History {
-    pub fn open(path: &Path) -> Result<Self> {
-        let conn = Connection::open(path)?;
-        conn.execute_batch(
-            "PRAGMA journal_mode=WAL;
-             CREATE TABLE IF NOT EXISTS runs (
-               id TEXT PRIMARY KEY,
-               session_id TEXT,
-               title TEXT NOT NULL,
-               directory TEXT NOT NULL,
-               operation TEXT NOT NULL,
-               area TEXT,
-               reference TEXT,
-               effort TEXT,
-               patch_selection TEXT,
-               report_directory TEXT,
-               source_report_directory TEXT,
-               model TEXT,
-               state TEXT NOT NULL,
-               error TEXT,
-               created_at INTEGER NOT NULL,
-               updated_at INTEGER NOT NULL,
-               report_path TEXT,
-               findings_by_severity TEXT
-             );
-             CREATE INDEX IF NOT EXISTS idx_runs_updated ON runs(updated_at);
-             CREATE INDEX IF NOT EXISTS idx_runs_operation ON runs(operation);
-             CREATE INDEX IF NOT EXISTS idx_runs_state ON runs(state);
-             ",
-        )?;
-        Ok(Self { conn })
+    pub fn open(path: &Path) -> Result<Self, ServerError> {
+        let runs = if path.exists() {
+            let data = fs::read_to_string(path)
+                .map_err(|e| ServerError::history(format!("ler histórico: {e}")))?;
+            let file: HistoryFile = serde_json::from_str(&data)
+                .map_err(|e| ServerError::history(format!("interpretar histórico: {e}")))?;
+            file.runs
+        } else {
+            Vec::new()
+        };
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| ServerError::history(format!("criar diretório do histórico: {e}")))?;
+        }
+        Ok(Self {
+            path: path.to_path_buf(),
+            runs: RwLock::new(runs),
+        })
     }
 
-    pub fn insert_run(&mut self, run: &RunRecord) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO runs (id, session_id, title, directory, operation, area, reference, effort, patch_selection, report_directory, source_report_directory, model, state, error, created_at, updated_at, report_path, findings_by_severity)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
-            params![
-                run.id,
-                run.session_id,
-                run.title,
-                run.directory,
-                serde_json::to_string(&run.operation).unwrap(),
-                run.area,
-                run.reference,
-                run.effort.map(|e| serde_json::to_string(&e).unwrap()),
-                serde_json::to_string(&run.patch_selection).unwrap(),
-                run.report_directory,
-                run.source_report_directory,
-                run.model,
-                serde_json::to_string(&run.state).unwrap(),
-                run.error,
-                run.created_at.duration_since(UNIX_EPOCH).unwrap().as_secs(),
-                run.updated_at.duration_since(UNIX_EPOCH).unwrap().as_secs(),
-                run.report_path,
-                run.findings_by_severity,
-            ],
-        )?;
+    fn persist(&self) -> Result<(), ServerError> {
+        let runs = self
+            .runs
+            .read()
+            .map_err(|_| ServerError::history("lock do histórico"))?;
+        let file = HistoryFile { runs: runs.clone() };
+        let data = serde_json::to_string_pretty(&file)
+            .map_err(|e| ServerError::history(format!("serializar histórico: {e}")))?;
+        fs::write(&self.path, data)
+            .map_err(|e| ServerError::history(format!("gravar histórico: {e}")))?;
         Ok(())
     }
 
-    pub fn update_run(&mut self, id: &str, state: RunState, error: Option<String>, report_path: Option<String>, findings: Option<serde_json::Value>) -> Result<()> {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-        self.conn.execute(
-            "UPDATE runs SET state=?2, error=?3, updated_at=?4, report_path=?5, findings_by_severity=?6 WHERE id=?1",
-            params![id, serde_json::to_string(&state).unwrap(), error, now, report_path, findings],
-        )?;
+    pub fn insert_run(&self, record: RunRecord) -> Result<(), ServerError> {
+        let mut runs = self
+            .runs
+            .write()
+            .map_err(|_| ServerError::history("lock do histórico"))?;
+        runs.push(record);
+        drop(runs);
+        self.persist()
+    }
+
+    pub fn get_run(&self, id: &str) -> Option<RunRecord> {
+        self.runs.read().ok()?.iter().find(|r| r.id == id).cloned()
+    }
+
+    pub fn find_by_session(&self, session_id: &str) -> Option<RunRecord> {
+        self.runs
+            .read()
+            .ok()?
+            .iter()
+            .find(|r| r.session_id == session_id)
+            .cloned()
+    }
+
+    pub fn update_run<F>(&self, id: &str, f: F) -> Result<Option<RunRecord>, ServerError>
+    where
+        F: FnOnce(&mut RunRecord),
+    {
+        let mut runs = self
+            .runs
+            .write()
+            .map_err(|_| ServerError::history("lock do histórico"))?;
+        let updated = runs.iter_mut().find(|r| r.id == id).map(|r| {
+            f(r);
+            r.updated_at = now_millis();
+            r.clone()
+        });
+        drop(runs);
+        if updated.is_some() {
+            self.persist()?;
+        }
+        Ok(updated)
+    }
+
+    pub fn list_runs(
+        &self,
+        filter: &RunFilter,
+    ) -> Result<(Vec<HistorySummary>, Option<String>), ServerError> {
+        let runs = self
+            .runs
+            .read()
+            .map_err(|_| ServerError::history("lock do histórico"))?;
+
+        let mut filtered: Vec<&RunRecord> = runs
+            .iter()
+            .filter(|r| {
+                let matches_query = match &filter.query {
+                    Some(q) => {
+                        let ql = q.to_lowercase();
+                        r.repository_path.to_lowercase().contains(&ql)
+                            || r.session_id.to_lowercase().contains(&ql)
+                            || format!("{:?}", r.operation).to_lowercase().contains(&ql)
+                    }
+                    None => true,
+                };
+                let matches_op = filter.operation.is_none_or(|o| o == r.operation);
+                let matches_state = filter.state.is_none_or(|s| s == r.state);
+                matches_query && matches_op && matches_state
+            })
+            .collect();
+
+        // Ordena pelo mais recente primeiro.
+        filtered.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+
+        let limit = filter.limit.unwrap_or(50);
+        let cursor: usize = filter
+            .cursor
+            .as_deref()
+            .and_then(|c| c.parse().ok())
+            .unwrap_or(0);
+        let total = filtered.len();
+        let page = filtered
+            .into_iter()
+            .skip(cursor)
+            .take(limit)
+            .collect::<Vec<_>>();
+        let summaries: Vec<HistorySummary> =
+            page.iter().map(|r| HistorySummary::from(*r)).collect();
+        let next_cursor = if cursor + page.len() < total {
+            Some((cursor + page.len()).to_string())
+        } else {
+            None
+        };
+
+        Ok((summaries, next_cursor))
+    }
+
+    pub fn remove_from_history(&self, id: &str) -> Result<bool, ServerError> {
+        let mut runs = self
+            .runs
+            .write()
+            .map_err(|_| ServerError::history("lock do histórico"))?;
+        let len_before = runs.len();
+        runs.retain(|r| r.id != id);
+        let removed = runs.len() < len_before;
+        drop(runs);
+        if removed {
+            self.persist()?;
+        }
+        Ok(removed)
+    }
+
+    /// Reconcilia com o filesystem e OpenCode ao abrir a aplicação (§7.6).
+    /// Aqui apenas garante que o arquivo exista; a reconciliação completa é
+    /// feita pelo serviço de execuções.
+    pub fn reconcile(&self) -> Result<(), ServerError> {
+        if !self.path.exists() {
+            self.persist()?;
+        }
         Ok(())
     }
 
-    pub fn get_run(&self, id: &str) -> Result<Option<RunRecord>> {
-        let mut stmt = self.conn.prepare("SELECT * FROM runs WHERE id=?1")?;
-        let mut rows = stmt.query_map(params![id], |row| {
-            Ok(run_from_row(row)?)
-        })?;
-        match rows.next()? {
-            Some(r) => Ok(Some(r?)),
-            None => Ok(None),
-        }
-    }
-
-    pub fn list_runs(&self, filter: &RunFilter) -> Result<Vec<RunRecord>> {
-        let mut sql = "SELECT * FROM runs WHERE 1=1".to_string();
-        let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-        if let Some(q) = &filter.query {
-            sql.push_str(" AND (directory LIKE ? OR title LIKE ?)");
-            let like = format!("%{}%", q);
-            params.push(Box::new(like.clone()));
-            params.push(Box::new(like));
-        }
-        if let Some(op) = filter.operation {
-            sql.push_str(" AND operation=?");
-            params.push(Box::new(serde_json::to_string(&op).unwrap()));
-        }
-        if let Some(st) = filter.state {
-            sql.push_str(" AND state=?");
-            params.push(Box::new(serde_json::to_string(&st).unwrap()));
-        }
-        sql.push_str(" ORDER BY updated_at DESC");
-        if let Some(l) = filter.limit {
-            sql.push_str(" LIMIT ?");
-            params.push(Box::new(l as i64));
-        }
-
-        let params_ref: Vec<&dyn rusqlite::ToSql> = params.iter().map(|p| p.as_ref()).collect();
-        let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map(params_ref.as_slice(), |row| run_from_row(row))?;
-        let mut out = Vec::new();
-        for r in rows {
-            out.push(r?);
-        }
-        Ok(out)
-    }
-
-    pub fn remove_from_history(&mut self, id: &str) -> Result<()> {
-        self.conn.execute("DELETE FROM runs WHERE id=?1", params![id])?;
-        Ok(())
-    }
-}
-
-fn run_from_row(row: &rusqlite::Row<'_>) -> Result<RunRecord> {
-    let id: String = row.get("id")?;
-    let session_id: Option<String> = row.get("session_id")?;
-    let title: String = row.get("title")?;
-    let directory: String = row.get("directory")?;
-    let operation: Operation = serde_json::from_str(&row.get::<_, String>("operation")?)?;
-    let area: Option<String> = row.get("area")?;
-    let reference: Option<String> = row.get("reference")?;
-    let effort: Option<Effort> = row
-        .get::<_, Option<String>>("effort")?
-        .map(|s| serde_json::from_str(&s).unwrap_or(Effort::Medium));
-    let patch_selection: Option<PatchSelection> = row
-        .get::<_, Option<String>>("patch_selection")?
-        .map(|s| serde_json::from_str(&s).unwrap_or(PatchSelection::All));
-    let report_directory: Option<String> = row.get("report_directory")?;
-    let source_report_directory: Option<String> = row.get("source_report_directory")?;
-    let model: Option<String> = row.get("model")?;
-    let state: RunState = serde_json::from_str(&row.get::<_, String>("state")?)?;
-    let error: Option<String> = row.get("error")?;
-    let created_secs: i64 = row.get("created_at")?;
-    let updated_secs: i64 = row.get("updated_at")?;
-    let report_path: Option<String> = row.get("report_path")?;
-    let findings: Option<serde_json::Value> = row.get("findings_by_severity")?;
-
-    Ok(RunRecord {
-        id,
-        session_id,
-        title,
-        directory,
-        operation,
-        area,
-        reference,
-        effort,
-        patch_selection,
-        report_directory,
-        source_report_directory,
-        model,
-        state,
-        error,
-        created_at: UNIX_EPOCH + std::time::Duration::from_secs(created_secs as u64),
-        updated_at: UNIX_EPOCH + std::time::Duration::from_secs(updated_secs as u64),
-        report_path,
-        findings_by_severity: findings,
-    })
-}
-
-impl From<CreateRunRequest> for RunRecord {
-    fn from(req: CreateRunRequest) -> Self {
-        let now = SystemTime::now();
-        RunRecord {
-            id: uuid::Uuid::new_v4().to_string(),
-            session_id: None,
-            title: format!("{} — {}", req.operation.label(), req.directory),
-            directory: req.directory.clone(),
-            operation: req.operation,
-            area: req.area.clone(),
-            reference: req.reference.clone(),
-            effort: req.effort,
-            patch_selection: req.patch_selection.clone(),
-            report_directory: req.report_directory.clone(),
-            source_report_directory: req.report_directory.clone(),
-            model: req.model.clone(),
-            state: RunState::Draft,
-            error: None,
-            created_at: now,
-            updated_at: now,
-            report_path: None,
-            findings_by_severity: None,
-        }
+    pub fn all_runs(&self) -> Vec<RunRecord> {
+        self.runs.read().ok().map(|r| r.clone()).unwrap_or_default()
     }
 }

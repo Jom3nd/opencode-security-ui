@@ -1,122 +1,207 @@
+//! Sheet de configurações: conexão, chaves de integração, modelo e preferências visuais.
+
+use crate::api;
+use crate::components::nc::{Alert, Button, Input, Label, Select, Separator, Sheet};
+use crate::state::{save_preferences, use_app_state};
 use leptos::prelude::*;
-use crate::state::AppState;
-use crate::api::ApiClient;
+use wasm_bindgen_futures::spawn_local;
 
 #[component]
-pub fn SettingsSheet() -> impl IntoView {
-    let state = expect_context::<RwSignal<AppState>>();
-    let api = expect_context::<ApiClient>();
-
-    let open = RwSignal::new(false);
+pub fn SettingsSheet(open: RwSignal<bool>, selected_model: RwSignal<String>) -> impl IntoView {
+    let state = use_app_state();
+    let integration_id = RwSignal::new(String::new());
     let key_value = RwSignal::new(String::new());
     let reveal = RwSignal::new(false);
     let saving = RwSignal::new(false);
-    let message = RwSignal::new(String::new());
+    let status_msg = RwSignal::new(None::<(String, String)>);
 
-    let integration_id = RwSignal::new(String::new());
-
-    let save_key = move |_| {
-        let key = key_value.get();
-        let id = integration_id.get();
-        if key.is_empty() || id.is_empty() {
-            message.set("Informe a integração e a chave".into());
+    let on_connect_key = Callback::new(move |_: ()| {
+        let id = integration_id.get().trim().to_string();
+        let key = key_value.get().trim().to_string();
+        if id.is_empty() || key.is_empty() {
+            status_msg.set(Some((
+                "warn".into(),
+                "Informe a integração e a chave.".into(),
+            )));
             return;
         }
         saving.set(true);
-        let api = api.clone();
-        let state = state;
+        status_msg.set(None);
         spawn_local(async move {
-            let res = api.connect_key(&id, &key).await;
-            saving.set(false);
+            let res = api::connect_key(&id, &key).await;
+            // Limpa a chave da memória reativa imediatamente após o envio.
             key_value.set(String::new());
+            reveal.set(false);
+            saving.set(false);
             match res {
-                Ok(_) => message.set("Chave registrada na sessão do OpenCode".into()),
-                Err(e) => message.set(format!("Falha: {}", e)),
+                Ok(_) => status_msg.set(Some((
+                    "info".into(),
+                    "Chave encaminhada ao OpenCode e descartada pela UI.".into(),
+                ))),
+                Err(e) => status_msg.set(Some(("error".into(), format!("Falha: {e}")))),
             }
+        });
+    });
+
+    let toggle_scanlines = move |ev: web_sys::Event| {
+        let checked = event_target_checked(&ev);
+        state.prefs.update(|p| {
+            p.scanlines = checked;
+            save_preferences(p);
+        });
+    };
+
+    let toggle_reduced_motion = move |ev: web_sys::Event| {
+        let checked = event_target_checked(&ev);
+        state.prefs.update(|p| {
+            p.reduced_motion = checked;
+            save_preferences(p);
         });
     };
 
     view! {
-        <div class="settings-overlay" class:hidden=move || !open.get()>
-            <div class="settings-backdrop" on:click=move |_| open.set(false)></div>
-            <div class="settings-panel">
-                <button class="settings-close" on:click=move |_| open.set(false)>
-                    "FECHAR"
-                </button>
-                <h2>"CONFIGURAÇÕES"</h2>
-                <p class="note">
-                    "Chaves são enviadas ao OpenCode e não são salvas por este aplicativo."
+        <Sheet
+            open=Signal::derive(move || open.get())
+            on_close=Callback::new(move |_: ()| open.set(false))
+            title="CONFIGURAÇÕES"
+        >
+            <section class="settings-section">
+                <h3 class="section-subtitle">"CONEXÃO"</h3>
+                <div class="kv-row">
+                    <span class="kv-key">"STATUS"</span>
+                    <span class=move || {
+                        if state.connection.get().connected { "kv-val ok" } else { "kv-val err" }
+                    }>
+                        {move || if state.connection.get().connected { "ONLINE" } else { "OFFLINE" }}
+                    </span>
+                </div>
+                <div class="kv-row">
+                    <span class="kv-key">"URL"</span>
+                    <span class="kv-val mono">
+                        {move || {
+                            let url = state.connection.get().url;
+                            if url.is_empty() { "—".to_string() } else { url }
+                        }}
+                    </span>
+                </div>
+                <div class="kv-row">
+                    <span class="kv-key">"VERSÃO"</span>
+                    <span class="kv-val mono">
+                        {move || state.connection.get().version.unwrap_or_else(|| "—".into())}
+                    </span>
+                </div>
+            </section>
+
+            <Separator />
+
+            <section class="settings-section">
+                <h3 class="section-subtitle">"CHAVES DE INTEGRAÇÃO"</h3>
+                <p class="note-text">
+                    "As chaves são encaminhadas diretamente ao OpenCode e nunca salvas por esta aplicação."
                 </p>
-                <div class="field">
-                    <label>"Integração"</label>
-                    <input
-                        type="text"
-                        prop:value=integration_id
-                        on:input=move |ev| integration_id.set(event_target_value(&ev))
-                        placeholder="ex.: openai"
+                <div class="form-group">
+                    <Label>"Integração"</Label>
+                    <Input
+                        value=Signal::derive(move || integration_id.get())
+                        placeholder="ex.: openai, anthropic"
+                        on_input=Callback::new(move |v| integration_id.set(v))
                     />
+                    {move || {
+                        let list = state.catalog.get().integrations;
+                        if list.is_empty() {
+                            view! { <div></div> }.into_any()
+                        } else {
+                            view! {
+                                <div class="chip-row">
+                                    {list.into_iter().map(|item| {
+                                        let id = item.id.clone();
+                                        let connected = item.connected;
+                                        view! {
+                                            <button
+                                                type="button"
+                                                class=if connected { "chip ok" } else { "chip" }
+                                                on:click=move |_| integration_id.set(id.clone())
+                                            >
+                                                {item.name}
+                                            </button>
+                                        }
+                                    }).collect::<Vec<_>>()}
+                                </div>
+                            }.into_any()
+                        }
+                    }}
                 </div>
-                <div class="field">
-                    <label>"Chave"</label>
-                    <div class="password-wrap">
-                        <input
-                            type=move || if reveal.get() { "text" } else { "password" }
-                            prop:value=key_value
-                            on:input=move |ev| key_value.set(event_target_value(&ev))
+                <div class="form-group">
+                    <Label>"Chave"</Label>
+                    <div class="inline-row">
+                        <Input
+                            value=Signal::derive(move || key_value.get())
                             placeholder="••••••••"
+                            input_type="password"
+                            on_input=Callback::new(move |v| key_value.set(v))
                         />
-                        <button
-                            type="button"
-                            class="reveal"
-                            on:click=move |_| reveal.set(!reveal.get())
-                        >
-                            {move || if reveal.get() { "OCULTAR" } else { "MOSTRAR" }}
-                        </button>
                     </div>
                 </div>
-                <button
-                    class="btn primary"
-                    disabled=saving
-                    on:click=save_key
+                <Button
+                    class="primary"
+                    disabled=saving.get()
+                    on_click=on_connect_key
                 >
-                    {move || if saving.get() { "SALVANDO…" } else { "CONECTAR CHAVE" }}
-                </button>
-                <p class="hint">{move || message.get()}</p>
-                <div class="divider"></div>
-                <div class="field">
-                    <label>"Modelo padrão"</label>
-                    <select disabled=true>
-                        <option>"(aguardando catálogo do OpenCode)"</option>
-                    </select>
-                </div>
-                <div class="field">
-                    <label>"Aparência"</label>
-                    <div class="toggle-row">
-                        <label>
-                            <input
-                                type="checkbox"
-                                prop:checked=move || state.get().visual.get().scanlines
-                                on:change=move |ev| {
-                                    let v = event_target_checked(&ev);
-                                    state.update(|s| s.visual.update(|vs| vs.scanlines = v));
-                                }
-                            />
-                            "SCANLINES"
-                        </label>
-                        <label>
-                            <input
-                                type="checkbox"
-                                prop:checked=move || state.get().visual.get().reduced_motion
-                                on:change=move |ev| {
-                                    let v = event_target_checked(&ev);
-                                    state.update(|s| s.visual.update(|vs| vs.reduced_motion = v));
-                                }
-                            />
-                            "MOVIMENTO REDUZIDO"
-                        </label>
+                    {move || if saving.get() { "CONECTANDO…" } else { "CONECTAR CHAVE" }}
+                </Button>
+                {move || status_msg.get().map(|(variant, msg)| view! {
+                    <div style="margin-top:0.75rem;">
+                        <Alert variant=variant>{msg}</Alert>
                     </div>
+                })}
+            </section>
+
+            <Separator />
+
+            <section class="settings-section">
+                <h3 class="section-subtitle">"MODELO PADRÃO"</h3>
+                <div class="form-group">
+                    <Label>"Modelo"</Label>
+                    <Select
+                        value=Signal::derive(move || selected_model.get())
+                        on_change=Callback::new(move |v| selected_model.set(v))
+                    >
+                        <option value="">"Padrão do OpenCode"</option>
+                        {move || state.catalog.get().models.into_iter().map(|m| {
+                            let label = if m.enabled {
+                                m.name.clone()
+                            } else {
+                                format!("{} (desativado)", m.name)
+                            };
+                            view! {
+                                <option value=m.id>{label}</option>
+                            }
+                        }).collect::<Vec<_>>()}
+                    </Select>
                 </div>
-            </div>
-        </div>
+            </section>
+
+            <Separator />
+
+            <section class="settings-section">
+                <h3 class="section-subtitle">"APARÊNCIA"</h3>
+                <label class="toggle-item">
+                    <input
+                        type="checkbox"
+                        prop:checked=move || state.prefs.get().scanlines
+                        on:change=toggle_scanlines
+                    />
+                    "SCANLINES E GRADE"
+                </label>
+                <label class="toggle-item">
+                    <input
+                        type="checkbox"
+                        prop:checked=move || state.prefs.get().reduced_motion
+                        on:change=toggle_reduced_motion
+                    />
+                    "MOVIMENTO REDUZIDO"
+                </label>
+            </section>
+        </Sheet>
     }
 }

@@ -1,6 +1,5 @@
-[style]
-css = "styles/globals.css"
+[components]
+path = "src/components/nc"
 
-[paths]
-components = "src/components/nc"
-icons = "src/icons/nc"
+[icons]
+path = "src/icons/nc"

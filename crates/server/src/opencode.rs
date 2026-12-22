@@ -1,222 +1,388 @@
-use crate::error::{Result, ServerError};
-use secrecy::SecretString;
-use serde::{Deserialize, Serialize};
-use url::Url;
-use crate::config::ServerConfig;
+//! Cliente tipado da API HTTP V2 do OpenCode (snapshot v2.5.1, §6.7).
+//! Nunca expõe tokens nem chama `GET /api/credential`. Todas as chamadas são
+//! síncronas (`ureq`) e executadas em `tokio::task::spawn_blocking`.
 
-#[derive(Debug, Clone)]
+use crate::error::ServerError;
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use std::time::Duration;
+
+const JSON: &str = "application/json";
+
+/// Cliente da API OpenCode. O token é opcional e nunca sai do servidor.
 pub struct OpenCodeClient {
-    base: Url,
-    token: Option<SecretString>,
-    client: reqwest::Client,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct SessionInfo {
-    pub id: String,
-    #[allow(dead_code)]
-    pub title: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct CreateSessionResponse {
-    pub data: SessionInfo,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct CommandResponse {}
-
-#[derive(Debug, Deserialize)]
-pub struct MessageList {
-    pub messages: Vec<serde_json::Value>,
+    base: String,
+    token: Option<String>,
 }
 
 impl OpenCodeClient {
-    pub fn new(config: &ServerConfig) -> Self {
+    pub fn new(base: &str, token: Option<String>) -> Self {
         Self {
-            base: config.opencode_url.clone(),
-            token: config.opencode_token.clone(),
-            client: reqwest::Client::new(),
+            base: base.trim_end_matches('/').to_string(),
+            token,
         }
     }
 
-    fn headers(&self) -> reqwest::header::HeaderMap {
-        let mut m = reqwest::header::HeaderMap::new();
-        m.insert("Content-Type", "application/json".parse().unwrap());
-        if let Some(t) = &self.token {
-            if let Ok(v) = t.expose_secret().parse() {
-                m.insert("Authorization", v);
+    fn agent() -> ureq::Agent {
+        ureq::AgentBuilder::new()
+            .timeout_read(Duration::from_secs(30))
+            .timeout_write(Duration::from_secs(30))
+            .build()
+    }
+
+    /// Executa uma requisição HTTP e interpreta o corpo JSON. Respostas `204`
+    /// ou vazias viram `null`, conforme o contrato V2.
+    fn request<T>(
+        method: &str,
+        url: &str,
+        token: &Option<String>,
+        body: Option<&Value>,
+    ) -> Result<T, ServerError>
+    where
+        T: DeserializeOwned,
+    {
+        let mut req = Self::agent().request(method, url);
+        req = req.set("Accept", JSON);
+        if let Some(t) = token {
+            req = req.set("Authorization", &format!("Bearer {t}"));
+        }
+        let result = match body {
+            Some(b) => {
+                req = req.set("Content-Type", JSON);
+                req.send_json(b)
+            }
+            None => req.call(),
+        };
+        let resp = match result {
+            Ok(resp) => resp,
+            Err(ureq::Error::Status(code, resp)) => {
+                let text = resp.into_string().unwrap_or_default();
+                let redacted = redact_secrets(&text);
+                let snippet: String = redacted.chars().take(400).collect();
+                return Err(ServerError::upstream(format!(
+                    "OpenCode respondeu HTTP {code}: {snippet}"
+                )));
+            }
+            Err(ureq::Error::Transport(t)) => {
+                return Err(ServerError::transport(format!("{t}")));
+            }
+        };
+
+        let status = resp.status();
+        let text = resp
+            .into_string()
+            .map_err(|e| ServerError::upstream(format!("ler resposta: {e}")))?;
+        if status == 204 || text.trim().is_empty() {
+            return serde_json::from_str("null")
+                .map_err(|e| ServerError::upstream(format!("resposta vazia inválida: {e}")));
+        }
+        let redacted = redact_secrets(&text);
+        let parsed: T = serde_json::from_str(&redacted)
+            .map_err(|e| ServerError::upstream(format!("corpo da resposta inválido: {e}")))?;
+        Ok(parsed)
+    }
+
+    async fn get_json(&self, path: &str) -> Result<Value, ServerError> {
+        let base = self.base.clone();
+        let token = self.token.clone();
+        let path = path.to_string();
+        tokio::task::spawn_blocking(move || {
+            Self::request::<Value>("GET", &format!("{base}{path}"), &token, None)
+        })
+        .await
+        .map_err(|e| ServerError::transport(format!("join: {e}")))?
+    }
+
+    async fn send(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Value, ServerError> {
+        let base = self.base.clone();
+        let token = self.token.clone();
+        let path = path.to_string();
+        let method = method.to_string();
+        tokio::task::spawn_blocking(move || {
+            Self::request::<Value>(&method, &format!("{base}{path}"), &token, body.as_ref())
+        })
+        .await
+        .map_err(|e| ServerError::transport(format!("join: {e}")))?
+    }
+
+    async fn post_json<B: Serialize>(&self, path: &str, body: &B) -> Result<Value, ServerError> {
+        let value = serde_json::to_value(body)
+            .map_err(|e| ServerError::upstream(format!("serializar corpo: {e}")))?;
+        self.send("POST", path, Some(value)).await
+    }
+
+    /// `GET /api/info`.
+    pub async fn info(&self) -> Result<Value, ServerError> {
+        self.get_json("/api/info").await
+    }
+
+    /// `GET /api/command`.
+    pub async fn list_commands(&self) -> Result<Value, ServerError> {
+        self.get_json("/api/command").await
+    }
+
+    /// `GET /api/command?location[directory]=...`.
+    pub async fn list_commands_at(&self, directory: &str) -> Result<Value, ServerError> {
+        self.get_json(&format!(
+            "/api/command?location%5Bdirectory%5D={}",
+            urlencoding::encode(directory)
+        ))
+        .await
+    }
+
+    /// `GET /api/integration`.
+    pub async fn list_integrations(&self) -> Result<Value, ServerError> {
+        self.get_json("/api/integration").await
+    }
+
+    /// `GET /api/provider`.
+    pub async fn list_providers(&self) -> Result<Value, ServerError> {
+        self.get_json("/api/provider").await
+    }
+
+    /// `GET /api/model`.
+    pub async fn list_models(&self) -> Result<Value, ServerError> {
+        self.get_json("/api/model").await
+    }
+
+    /// `GET /api/session/{session_id}`.
+    pub async fn get_session(&self, session_id: &str) -> Result<Value, ServerError> {
+        self.get_json(&format!("/api/session/{}", urlencoding::encode(session_id)))
+            .await
+    }
+
+    /// `POST /api/session`. O corpo segue `Location.PublicRef` (`{directory}`).
+    pub async fn create_session(
+        &self,
+        directory: &str,
+        title: &str,
+        metadata: &Value,
+    ) -> Result<String, ServerError> {
+        let body = serde_json::json!({
+            "location": { "directory": directory },
+            "title": title,
+            "metadata": metadata,
+        });
+        let val = self.post_json("/api/session", &body).await?;
+        let id = val
+            .pointer("/data/id")
+            .and_then(|v| v.as_str())
+            .or_else(|| val.get("id").and_then(|v| v.as_str()))
+            .ok_or_else(|| ServerError::upstream("sessão criada sem ID".to_string()))?;
+        Ok(id.to_string())
+    }
+
+    /// `POST /api/session/{session_id}/command` (204 sem corpo).
+    pub async fn run_command(
+        &self,
+        session_id: &str,
+        spec: &CommandSpecDto,
+    ) -> Result<Value, ServerError> {
+        self.post_json(
+            &format!("/api/session/{}/command", urlencoding::encode(session_id)),
+            spec,
+        )
+        .await
+    }
+
+    /// `POST /api/session/{session_id}/interrupt`.
+    pub async fn interrupt(&self, session_id: &str) -> Result<Value, ServerError> {
+        self.send(
+            "POST",
+            &format!("/api/session/{}/interrupt", urlencoding::encode(session_id)),
+            None,
+        )
+        .await
+    }
+
+    /// `GET /api/session/{session_id}/message`.
+    pub async fn list_messages(&self, session_id: &str) -> Result<Value, ServerError> {
+        self.get_json(&format!(
+            "/api/session/{}/message",
+            urlencoding::encode(session_id)
+        ))
+        .await
+    }
+
+    /// `GET /api/event` (não usado como proxy genérico; apenas leitura direta).
+    pub async fn list_events(&self) -> Result<Value, ServerError> {
+        self.get_json("/api/event").await
+    }
+
+    /// `GET /api/session/{session_id}/form`.
+    pub async fn list_forms(&self, session_id: &str) -> Result<Value, ServerError> {
+        self.get_json(&format!(
+            "/api/session/{}/form",
+            urlencoding::encode(session_id)
+        ))
+        .await
+    }
+
+    /// `POST /api/session/{session_id}/form/{form_id}/reply` (204).
+    pub async fn reply_form(
+        &self,
+        session_id: &str,
+        form_id: &str,
+        reply: &Value,
+    ) -> Result<Value, ServerError> {
+        self.post_json(
+            &format!(
+                "/api/session/{}/form/{}/reply",
+                urlencoding::encode(session_id),
+                urlencoding::encode(form_id)
+            ),
+            reply,
+        )
+        .await
+    }
+
+    /// `GET /api/session/{session_id}/permission`.
+    pub async fn list_permissions(&self, session_id: &str) -> Result<Value, ServerError> {
+        self.get_json(&format!(
+            "/api/session/{}/permission",
+            urlencoding::encode(session_id)
+        ))
+        .await
+    }
+
+    /// `POST /api/session/{session_id}/permission/{request_id}/reply` (204).
+    pub async fn reply_permission(
+        &self,
+        session_id: &str,
+        request_id: &str,
+        reply: &Value,
+    ) -> Result<Value, ServerError> {
+        self.post_json(
+            &format!(
+                "/api/session/{}/permission/{}/reply",
+                urlencoding::encode(session_id),
+                urlencoding::encode(request_id)
+            ),
+            reply,
+        )
+        .await
+    }
+
+    /// `POST /api/integration/{integration_id}/connect/key` (204).
+    /// A chave é encaminhada e descartada; erros nunca ecoam o valor.
+    pub async fn connect_key(&self, integration_id: &str, key: &str) -> Result<(), ServerError> {
+        let body = serde_json::json!({ "key": key });
+        let res = self
+            .post_json(
+                &format!(
+                    "/api/integration/{}/connect/key",
+                    urlencoding::encode(integration_id)
+                ),
+                &body,
+            )
+            .await;
+        match res {
+            Ok(_) => Ok(()),
+            Err(e) => {
+                let msg = if key.is_empty() {
+                    e.to_string()
+                } else {
+                    e.to_string().replace(key, "[redacted]")
+                };
+                Err(ServerError::upstream(msg))
             }
         }
-        m
     }
 
-    fn url(&self, path: &str) -> String {
-        format!("{}{}", self.base, path)
+    /// `GET /api/fs/list?path=...`.
+    pub async fn fs_list(&self, path: &str) -> Result<Value, ServerError> {
+        self.get_json(&format!("/api/fs/list?path={}", urlencoding::encode(path)))
+            .await
     }
 
-    pub async fn info(&self) -> Result<serde_json::Value> {
-        let res = self.client.get(self.url("/api/info")).headers(self.headers()).send().await?;
-        if !res.status().is_success() {
-            return Err(ServerError::OpenCode("info falhou".into()));
-        }
-        Ok(res.json().await?)
+    /// `GET /api/fs/find?pattern=...`.
+    pub async fn fs_find(&self, pattern: &str) -> Result<Value, ServerError> {
+        self.get_json(&format!(
+            "/api/fs/find?pattern={}",
+            urlencoding::encode(pattern)
+        ))
+        .await
     }
 
-    pub async fn list_commands(&self) -> Result<serde_json::Value> {
-        let res = self.client.get(self.url("/api/command")).headers(self.headers()).send().await?;
-        if !res.status().is_success() {
-            return Err(ServerError::OpenCode("command list falhou".into()));
-        }
-        Ok(res.json().await?)
-    }
-
-    pub async fn list_integrations(&self) -> Result<serde_json::Value> {
-        let res = self.client.get(self.url("/api/integration")).headers(self.headers()).send().await?;
-        if !res.status().is_success() {
-            return Err(ServerError::OpenCode("integration list falhou".into()));
-        }
-        Ok(res.json().await?)
-    }
-
-    pub async fn list_providers(&self) -> Result<serde_json::Value> {
-        let res = self.client.get(self.url("/api/provider")).headers(self.headers()).send().await?;
-        if !res.status().is_success() {
-            return Err(ServerError::OpenCode("provider list falhou".into()));
-        }
-        Ok(res.json().await?)
-    }
-
-    pub async fn list_models(&self) -> Result<serde_json::Value> {
-        let res = self.client.get(self.url("/api/model")).headers(self.headers()).send().await?;
-        if !res.status().is_success() {
-            return Err(ServerError::OpenCode("model list falhou".into()));
-        }
-        Ok(res.json().await?)
-    }
-
-    pub async fn create_session(&self, directory: &str, title: &str, run_id: &str) -> Result<SessionInfo> {
-        let payload = serde_json::json!({
-            "title": title,
-            "metadata": {
-                "source": "opencode-security-ui",
-                "runID": run_id,
-                "directory": directory,
-            },
-            "location": { "directory": directory },
-        });
-        let res = self.client
-            .post(self.url("/api/session"))
-            .headers(self.headers())
-            .json(&payload)
-            .send()
-            .await?;
-        if !res.status().is_success() {
-            let status = res.status();
-            return Err(ServerError::OpenCode(format!("create session status {}", status)));
-        }
-        let body: CreateSessionResponse = res.json().await?;
-        Ok(body.data)
-    }
-
-    pub async fn run_command(&self, session_id: &str, name: &str, text: &str) -> Result<CommandResponse> {
-        let payload = serde_json::json!({ "name": name, "text": text });
-        let res = self.client
-            .post(self.url(&format!("/api/session/{}/command", session_id)))
-            .headers(self.headers())
-            .json(&payload)
-            .send()
-            .await?;
-        if !res.status().is_success() {
-            let status = res.status();
-            return Err(ServerError::OpenCode(format!("command status {}", status)));
-        }
-        Ok(CommandResponse {})
-    }
-
-    pub async fn interrupt(&self, session_id: &str) -> Result<()> {
-        let res = self.client
-            .post(self.url(&format!("/api/session/{}/interrupt", session_id)))
-            .headers(self.headers())
-            .send()
-            .await?;
-        if !res.status().is_success() {
-            return Err(ServerError::OpenCode("interrupt falhou".into()));
-        }
-        Ok(())
-    }
-
-    pub async fn list_messages(&self, session_id: &str) -> Result<Vec<serde_json::Value>> {
-        let res = self.client
-            .get(self.url(&format!("/api/session/{}/message", session_id)))
-            .headers(self.headers())
-            .send()
-            .await?;
-        if !res.status().is_success() {
-            return Ok(vec![]);
-        }
-        let body: MessageList = res.json().await?;
-        Ok(body.messages)
-    }
-
-    pub async fn list_forms(&self, session_id: &str) -> Result<Vec<serde_json::Value>> {
-        let res = self.client
-            .get(self.url(&format!("/api/session/{}/form", session_id)))
-            .headers(self.headers())
-            .send()
-            .await?;
-        if !res.status().is_success() {
-            return Ok(vec![]);
-        }
-        let body: serde_json::Value = res.json().await?;
-        Ok(body.get("data").and_then(|d| d.as_array()).cloned().unwrap_or_default())
-    }
-
-    pub async fn list_permissions(&self, session_id: &str) -> Result<Vec<serde_json::Value>> {
-        let res = self.client
-            .get(self.url(&format!("/api/session/{}/permission", session_id)))
-            .headers(self.headers())
-            .send()
-            .await?;
-        if !res.status().is_success() {
-            return Ok(vec![]);
-        }
-        let body: serde_json::Value = res.json().await?;
-        Ok(body.get("data").and_then(|d| d.as_array()).cloned().unwrap_or_default())
-    }
-
-    pub async fn fs_list(&self, path: Option<&str>) -> Result<serde_json::Value> {
-        let mut url = self.url("/api/fs/list");
-        if let Some(p) = path {
-            url = format!("{}?path={}", url, urlencoding::encode(p));
-        }
-        let res = self.client.get(&url).headers(self.headers()).send().await?;
-        if !res.status().is_success() {
-            return Err(ServerError::OpenCode("fs list falhou".into()));
-        }
-        Ok(res.json().await?)
-    }
-
-    pub async fn fs_read(&self, path: &str) -> Result<bytes::Bytes> {
-        let res = self.client
-            .get(self.url(&format!("/api/fs/read/{}", path)))
-            .headers(self.headers())
-            .send()
-            .await?;
-        if !res.status().is_success() {
-            return Err(ServerError::OpenCode("fs read falhou".into()));
-        }
-        Ok(res.bytes().await?)
-    }
-
-    /// Nunca expõe /api/credential: a rota inclui valores secretos.
-    pub fn refuse_credential_route() -> &'static str {
-        "GET /api/credential não é usada pela interface"
+    /// `GET /api/fs/read/*`.
+    pub async fn fs_read(&self, path: &str) -> Result<Value, ServerError> {
+        self.get_json(&format!("/api/fs/read/{}", urlencoding::encode(path)))
+            .await
     }
 }
 
-mod urlencoding {
-    pub fn encode(s: &str) -> String {
-        s.replace(' ', "%20").replace('#', "%23").replace('/', "%2F")
+/// DTO de especificação de comando repassado ao cliente (sem nomes vindos do browser).
+#[derive(Debug, Clone, Serialize)]
+pub struct CommandSpecDto {
+    pub name: String,
+    pub text: String,
+}
+
+/// Redige cabeçalhos e valores sensíveis em mensagens de erro.
+pub fn redact_secrets(text: &str) -> String {
+    let redacted = simple_redact(
+        text,
+        "Authorization: Bearer ",
+        "Authorization: Bearer [redacted]",
+    );
+    let redacted = simple_redact(&redacted, "Bearer ", "Bearer [redacted]");
+    let redacted = simple_redact(&redacted, "api_key=", "api_key=[redacted]");
+    let redacted = simple_redact(&redacted, "OPENCODE_TOKEN=", "OPENCODE_TOKEN=[redacted]");
+    redact_json_field(&redacted, "key")
+}
+
+fn simple_redact(text: &str, pattern: &str, replacement: &str) -> String {
+    let mut out = String::new();
+    let mut start = 0;
+    let lower = text.to_lowercase();
+    let pat = pattern.to_lowercase();
+    while let Some(pos) = lower[start..].find(&pat) {
+        let abs = start + pos;
+        out.push_str(&text[start..abs]);
+        out.push_str(replacement);
+        // Avança até o próximo espaço ou fim para redigir o token.
+        let mut end = abs + pat.len();
+        while end < text.len() && !text.as_bytes()[end].is_ascii_whitespace() {
+            end += 1;
+        }
+        start = end;
+    }
+    out.push_str(&text[start..]);
+    out
+}
+
+/// Redige o valor de campos JSON `"key"`/`"token"`/`"answer"` presentes em
+/// mensagens de erro textuais.
+fn redact_json_field(text: &str, field: &str) -> String {
+    let mut out = text.to_string();
+    let needle = format!("\"{field}\":\"");
+    let mut search_from = 0usize;
+    while let Some(rel) = out[search_from..].find(&needle) {
+        let start = search_from + rel + needle.len();
+        let Some(end_rel) = out[start..].find('"') else {
+            break;
+        };
+        let end = start + end_rel;
+        out.replace_range(start..end, "[redacted]");
+        search_from = start + "[redacted]".len() + 1;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redacts_authorization_and_keys() {
+        let text = r#"Authorization: Bearer top-secret {"key":"sk-123"}"#;
+        let out = redact_secrets(text);
+        assert!(!out.contains("top-secret"));
+        assert!(!out.contains("sk-123"));
     }
 }

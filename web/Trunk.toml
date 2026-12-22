@@ -1,9 +1,11 @@
-[tools]
-tailwindcss = "4.3.0"
-
-[watch]
-watch = ["src", "static"]
+[build]
+target = "index.html"
+dist = "dist"
+public_url = "/"
 
 [serve]
-addresses = ["127.0.0.1"]
+address = "127.0.0.1"
 port = 5173
+
+[watch]
+ignore = ["target/**", "dist/**"]

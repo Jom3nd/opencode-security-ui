@@ -3,22 +3,53 @@ name = "opencode-security-web"
 version = "0.1.0"
 edition = "2024"
 
-[lib]
-crate-type = ["cdylib", "rlib"]
-
 [dependencies]
 leptos = { version = "0.8", features = ["csr"] }
-leptos_meta = "0.8"
-leptos_router = "0.8"
 wasm-bindgen = "0.2"
-web-sys = { version = "0.3", features = ["EventSource", "Window", "Document", "HtmlElement"] }
+wasm-bindgen-futures = "0.4"
 console_error_panic_hook = "0.1"
+urlencoding = "2"
+web-sys = { version = "0.3", features = [
+    "EventSource",
+    "MessageEvent",
+    "Event",
+    "EventTarget",
+    "Window",
+    "Document",
+    "Element",
+    "HtmlElement",
+    "HtmlInputElement",
+    "MouseEvent",
+    "KeyboardEvent",
+    "FocusEvent",
+    "Node",
+    "console",
+    "Url",
+    "Location",
+    "History",
+    "Storage",
+    "MediaQueryList",
+    "PopStateEvent",
+    "AbortController",
+    "AbortSignal",
+    "Headers",
+    "Request",
+    "RequestInit",
+    "Response",
+] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-opencode-security-shared = { path = "../shared" }
 
-[dev-dependencies]
-wasm-bindgen-test = "0.3"
+[dependencies.opencode-security-shared]
+path = "../crates/shared"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[[bin]]
+name = "opencode-security-web"
+path = "src/main.rs"
 
 [features]
-default = ["csr"]
+ssr = []

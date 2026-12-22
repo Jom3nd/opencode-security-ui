@@ -1,0 +1,56 @@
+//! Componentes `nocomponents` copiados para o código do aplicativo (§6.1).
+//! Implementação enxuta sobre Leptos 0.8 CSR, preservando a API das telas.
+
+pub mod alert;
+pub mod badge;
+pub mod button;
+pub mod card;
+pub mod code;
+pub mod data_table;
+pub mod dialog;
+pub mod drawer;
+pub mod dropdown_menu;
+pub mod empty;
+pub mod input;
+pub mod label;
+pub mod native_select;
+pub mod progress;
+pub mod radio_group;
+pub mod scroll_area;
+pub mod select;
+pub mod separator;
+pub mod sheet;
+pub mod skeleton;
+pub mod spinner;
+pub mod table;
+pub mod tabs;
+pub mod textarea;
+pub mod toast;
+pub mod tooltip;
+
+pub use alert::Alert;
+pub use badge::Badge;
+pub use button::Button;
+pub use card::Card;
+pub use code::Code;
+pub use data_table::DataTable;
+pub use dialog::Dialog;
+pub use drawer::Drawer;
+pub use dropdown_menu::{DropdownItem, DropdownMenu};
+pub use empty::Empty;
+pub use input::Input;
+pub use label::Label;
+pub use native_select::NativeSelect;
+pub use progress::Progress;
+pub use radio_group::{RadioGroup, RadioItem};
+pub use scroll_area::ScrollArea;
+pub use select::Select;
+pub use separator::Separator;
+pub use sheet::Sheet;
+pub use skeleton::Skeleton;
+pub use spinner::Spinner;
+pub use table::{TBody, THead, Table, Td, Th, Tr};
+pub use tabs::{Tab, TabPanel, Tabs};
+pub use textarea::Textarea;
+pub use toast::Toast;
+pub use tooltip::Tooltip;

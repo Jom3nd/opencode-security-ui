@@ -1,9 +1,7 @@
-use opencode_security_web::app::*;
-use leptos::*;
-use wasm_bindgen::prelude::*;
+use leptos::prelude::*;
+use opencode_security_web::app::App;
 
-#[wasm_bindgen(start)]
-pub fn main() {
-    _ = console_error_panic_hook::set_once();
+fn main() {
+    console_error_panic_hook::set_once();
     mount_to_body(App);
 }

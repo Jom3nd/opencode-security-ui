@@ -1,249 +1,289 @@
-use opencode_security_shared::{
-    ArtifactKind, CreateRunRequest, Effort, Operation, PatchSelection, RunFilter, RunRecord, RunState,
-};
-use serde::{Deserialize, Serialize};
-use wasm_bindgen::prelude::*;
-use web_sys::{Request, RequestInit, RequestMode, RequestCredentials, Headers};
+//! Cliente da API same-origin do servidor (§7.2).
+//! Todas as requisições vão para o backend Axum local; nada vai direto ao
+//! OpenCode do navegador e nenhum token é conhecido pelo WASM.
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct HealthResponse {
-    pub ok: bool,
-    pub opencode_url: Option<String>,
-}
+use opencode_security_shared::{CreateRunRequest, RunRecord};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use wasm_bindgen::JsCast;
+use wasm_bindgen::JsValue;
+use wasm_bindgen_futures::JsFuture;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CatalogResponse {
-    pub integrations: Vec<serde_json::Value>,
-    pub providers: Vec<serde_json::Value>,
-    pub models: Vec<serde_json::Value>,
-    pub commands: Vec<serde_json::Value>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CreateRunResponse {
-    pub run: RunRecord,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ListRunsResponse {
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct RunsPage {
     pub runs: Vec<RunRecord>,
+    #[serde(default)]
     pub next_cursor: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RunDetailResponse {
-    pub run: RunRecord,
-    pub messages: Vec<serde_json::Value>,
-    pub pending_forms: Vec<serde_json::Value>,
-    pub pending_permissions: Vec<serde_json::Value>,
+#[derive(Debug, Clone, serde::Deserialize)]
+struct RunEnvelope {
+    run: RunRecord,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ArtifactResponse {
-    pub kind: ArtifactKind,
-    pub name: String,
-    pub content: String,
-    pub is_binary: bool,
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum ApiError {
-    #[error("network: {0}")]
-    Network(String),
-    #[error("status {0}: {1}")]
-    Status(u16, String),
-    #[error("decode: {0}")]
-    Decode(String),
-}
-
-impl From<serde_json::Error> for ApiError {
-    fn from(e: serde_json::Error) -> Self {
-        ApiError::Decode(e.to_string())
-    }
-}
-
-pub struct ApiClient {
-    base: String,
-}
-
-impl ApiClient {
-    pub fn new(base: &str) -> Self {
-        Self {
-            base: base.trim_end_matches('/').to_string(),
-        }
+async fn fetch_raw(
+    method: &str,
+    path: &str,
+    body: Option<String>,
+    accept: &str,
+) -> Result<String, String> {
+    let window = web_sys::window().ok_or("sem window")?;
+    let headers = web_sys::Headers::new().map_err(|e| format!("headers: {e:?}"))?;
+    headers
+        .set("Accept", accept)
+        .map_err(|e| format!("header accept: {e:?}"))?;
+    if body.is_some() {
+        headers
+            .set("Content-Type", "application/json")
+            .map_err(|e| format!("header content-type: {e:?}"))?;
     }
 
-    async fn request_json<T: serde::de::DeserializeOwned, S: AsRef<str>>(
-        &self,
-        method: &str,
-        path: S,
-        body: Option<&serde_json::Value>,
-    ) -> Result<T, ApiError> {
-        let url = format!("{}{}", self.base, path.as_ref());
-        let mut opts = RequestInit::new();
-        opts.method(method);
-        opts.mode(RequestMode::Cors);
-        opts.credentials(RequestCredentials::SameOrigin);
-
-        if let Some(b) = body {
-            let headers = Headers::new().unwrap();
-            headers.set("Content-Type", "application/json").unwrap();
-            opts.headers(&headers).unwrap();
-            opts.body(Some(&JsValue::from_str(&serde_json::to_string(b).unwrap())))
-                .unwrap();
-        }
-
-        let request = Request::new_with_str_and_init(&url, &opts).unwrap();
-        let window = web_sys::window().unwrap();
-        let resp = window.fetch_with_request(&request).await.map_err(|e| {
-            ApiError::Network(format!("{:?}", e))
-        })?;
-
-        let status = resp.status();
-        let text = resp.text().await.map_err(|e| {
-            ApiError::Network(format!("{:?}", e))
-        })?;
-
-        if !(200..=299).contains(&status) {
-            return Err(ApiError::Status(status, text));
-        }
-
-        if std::any::type_name::<T>() == std::any::type_name::<String>() {
-            let s = text;
-            return serde_json::from_str(&s).map_err(ApiError::from);
-        }
-        serde_json::from_str(&text).map_err(ApiError::from)
+    let init = web_sys::RequestInit::new();
+    init.set_method(method);
+    let headers_js: &JsValue = headers.as_ref();
+    init.set_headers(headers_js);
+    if let Some(b) = body {
+        let js = JsValue::from_str(&b);
+        init.set_body(&js);
     }
-
-    pub async fn health(&self) -> Result<HealthResponse, ApiError> {
-        self.request_json("GET", "/api/health", None).await
-    }
-
-    pub async fn catalog(&self) -> Result<CatalogResponse, ApiError> {
-        self.request_json("GET", "/api/catalog", None).await
-    }
-
-    pub async fn create_run(&self, req: &CreateRunRequest) -> Result<CreateRunResponse, ApiError> {
-        let body = serde_json::to_value(req).unwrap();
-        self.request_json("POST", "/api/runs", Some(&body)).await
-    }
-
-    pub async fn list_runs(&self, filter: &RunFilter) -> Result<ListRunsResponse, ApiError> {
-        let mut qs = vec![];
-        if let Some(q) = &filter.query {
-            qs.push(format!("query={}", urlencoding::encode(q)));
-        }
-        if let Some(op) = filter.operation {
-            qs.push(format!("operation={:?}", op));
-        }
-        if let Some(st) = filter.state {
-            qs.push(format!("state={:?}", st));
-        }
-        if let Some(c) = &filter.cursor {
-            qs.push(format!("cursor={}", urlencoding::encode(c)));
-        }
-        if let Some(l) = filter.limit {
-            qs.push(format!("limit={}", l));
-        }
-        let path = if qs.is_empty() {
-            "/api/runs".to_string()
-        } else {
-            format!("/api/runs?{}", qs.join("&"))
-        };
-        self.request_json("GET", &path, None).await
-    }
-
-    pub async fn run_detail(&self, id: &str) -> Result<RunDetailResponse, ApiError> {
-        self.request_json("GET", &format!("/api/runs/{}", id), None)
-            .await
-    }
-
-    pub async fn cancel_run(&self, id: &str) -> Result<RunRecord, ApiError> {
-        self.request_json("POST", &format!("/api/runs/{}/cancel", id), None)
-            .await
-    }
-
-    pub async fn reply_form(
-        &self,
-        run_id: &str,
-        form_id: &str,
-        answer: &serde_json::Value,
-    ) -> Result<(), ApiError> {
-        let body = serde_json::json!({ "answer": answer });
-        self.request_json(
-            "POST",
-            &format!("/api/runs/{}/forms/{}/reply", run_id, form_id),
-            Some(&body),
-        )
+    let req = web_sys::Request::new_with_str_and_init(path, &init)
+        .map_err(|e| format!("request: {e:?}"))?;
+    let promise = window.fetch_with_request(&req);
+    let resp_val = JsFuture::from(promise)
         .await
-    }
-
-    pub async fn reply_permission(
-        &self,
-        run_id: &str,
-        request_id: &str,
-        decision: &str,
-    ) -> Result<(), ApiError> {
-        let body = serde_json::json!({ "decision": decision });
-        self.request_json(
-            "POST",
-            &format!(
-                "/api/runs/{}/permissions/{}/reply",
-                run_id, request_id
-            ),
-            Some(&body),
-        )
+        .map_err(|e| format!("fetch: {e:?}"))?;
+    let resp: web_sys::Response = resp_val
+        .dyn_into()
+        .map_err(|_| "resposta inválida".to_string())?;
+    let status = resp.status();
+    let text_promise = resp.text().map_err(|e| format!("text: {e:?}"))?;
+    let text = JsFuture::from(text_promise)
         .await
+        .map_err(|e| format!("text: {e:?}"))?
+        .as_string()
+        .unwrap_or_default();
+    if !(200..300).contains(&status) {
+        let msg = serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|v| {
+                v.get("message")
+                    .and_then(|m| m.as_str())
+                    .map(|s| s.to_string())
+            })
+            .unwrap_or_else(|| format!("HTTP {status}"));
+        return Err(msg);
     }
-
-    pub async fn read_artifact(
-        &self,
-        run_id: &str,
-        kind: ArtifactKind,
-        name: Option<&str>,
-    ) -> Result<ArtifactResponse, ApiError> {
-        let path = match name {
-            Some(n) => format!("/api/runs/{}/report/{}/{}", run_id, kind_name(kind), n),
-            None => format!("/api/runs/{}/report/{}", run_id, kind_name(kind)),
-        };
-        self.request_json("GET", &path, None).await
-    }
-
-    pub async fn connect_key(
-        &self,
-        integration_id: &str,
-        key: &str,
-    ) -> Result<serde_json::Value, ApiError> {
-        let body = serde_json::json!({ "key": key });
-        self.request_json(
-            "POST",
-            &format!("/api/catalog/integrations/{}/key", integration_id),
-            Some(&body),
-        )
-        .await
-    }
-
-    pub fn event_source(&self) -> web_sys::EventSource {
-        web_sys::EventSource::new(&format!("{}/api/events", self.base)).unwrap()
-    }
+    Ok(text)
 }
 
-fn kind_name(kind: ArtifactKind) -> &'static str {
-    match kind {
-        ArtifactKind::Markdown => "markdown",
-        ArtifactKind::Jsonl => "jsonl",
-        ArtifactKind::Sarif => "sarif",
-        ArtifactKind::Stamp => "stamp",
-        ArtifactKind::PatchIndex => "patch-index",
-        ArtifactKind::PatchesJsonl => "patches-jsonl",
-        ArtifactKind::Patch => "patch",
-        ArtifactKind::PatchNote => "patch-note",
-    }
+async fn request_json<T: DeserializeOwned>(
+    method: &str,
+    path: &str,
+    body: Option<String>,
+) -> Result<T, String> {
+    let text = fetch_raw(method, path, body, "application/json").await?;
+    serde_json::from_str(&text).map_err(|e| format!("resposta inválida: {e}"))
 }
 
-// helper para urlencoding (placeholder simples; produção deve usar crate url)
-mod urlencoding {
-    pub fn encode(s: &str) -> String {
-        s.replace(' ', "%20").replace('#', "%23")
+async fn get_json(path: &str) -> Result<Value, String> {
+    request_json("GET", path, None).await
+}
+
+async fn post_json<B: Serialize>(path: &str, body: &B) -> Result<Value, String> {
+    let text = serde_json::to_string(body).map_err(|e| format!("serializar: {e}"))?;
+    request_json("POST", path, Some(text)).await
+}
+
+async fn post_empty_json(path: &str) -> Result<Value, String> {
+    request_json("POST", path, None).await
+}
+
+pub async fn connection() -> Result<Value, String> {
+    get_json("/api/connection").await
+}
+
+pub async fn catalog(kind: &str) -> Result<Value, String> {
+    get_json(&format!("/api/catalog/{kind}")).await
+}
+
+pub async fn catalog_commands(directory: Option<&str>) -> Result<Value, String> {
+    let path = match directory.filter(|d| !d.trim().is_empty()) {
+        Some(dir) => format!(
+            "/api/catalog/commands?directory={}",
+            urlencoding::encode(dir)
+        ),
+        None => "/api/catalog/commands".to_string(),
+    };
+    get_json(&path).await
+}
+
+pub async fn connect_key(integration_id: &str, key: &str) -> Result<Value, String> {
+    let path = format!(
+        "/api/catalog/integrations/{}/key",
+        urlencoding::encode(integration_id)
+    );
+    post_json(&path, &serde_json::json!({ "key": key })).await
+}
+
+pub async fn fs_list(path: &str) -> Result<Value, String> {
+    post_json("/api/fs/list", &serde_json::json!({ "path": path })).await
+}
+
+pub async fn list_runs(
+    query: Option<&str>,
+    operation: Option<&str>,
+    state: Option<&str>,
+    cursor: Option<&str>,
+    limit: Option<usize>,
+) -> Result<RunsPage, String> {
+    let mut params: Vec<String> = Vec::new();
+    if let Some(q) = query.filter(|q| !q.is_empty()) {
+        params.push(format!("query={}", urlencoding::encode(q)));
     }
+    if let Some(o) = operation.filter(|o| !o.is_empty()) {
+        params.push(format!("operation={}", urlencoding::encode(o)));
+    }
+    if let Some(s) = state.filter(|s| !s.is_empty()) {
+        params.push(format!("state={}", urlencoding::encode(s)));
+    }
+    if let Some(c) = cursor.filter(|c| !c.is_empty()) {
+        params.push(format!("cursor={}", urlencoding::encode(c)));
+    }
+    if let Some(l) = limit {
+        params.push(format!("limit={l}"));
+    }
+    let url = if params.is_empty() {
+        "/api/runs".to_string()
+    } else {
+        format!("/api/runs?{}", params.join("&"))
+    };
+    request_json("GET", &url, None).await
+}
+
+pub async fn create_run(req: &CreateRunRequest) -> Result<RunRecord, String> {
+    let text = serde_json::to_string(req).map_err(|e| format!("serializar: {e}"))?;
+    let env: RunEnvelope = request_json("POST", "/api/runs", Some(text)).await?;
+    Ok(env.run)
+}
+
+pub async fn get_run(id: &str) -> Result<RunRecord, String> {
+    let env: RunEnvelope = request_json(
+        "GET",
+        &format!("/api/runs/{}", urlencoding::encode(id)),
+        None,
+    )
+    .await?;
+    Ok(env.run)
+}
+
+pub async fn get_messages(id: &str) -> Result<Value, String> {
+    get_json(&format!("/api/runs/{}/messages", urlencoding::encode(id))).await
+}
+
+pub async fn cancel_run(id: &str) -> Result<Value, String> {
+    post_empty_json(&format!("/api/runs/{}/cancel", urlencoding::encode(id))).await
+}
+
+pub async fn get_forms(id: &str) -> Result<Value, String> {
+    get_json(&format!("/api/runs/{}/forms", urlencoding::encode(id))).await
+}
+
+pub async fn reply_form(run_id: &str, form_id: &str, body: &Value) -> Result<Value, String> {
+    post_json(
+        &format!(
+            "/api/runs/{}/forms/{}/reply",
+            urlencoding::encode(run_id),
+            urlencoding::encode(form_id)
+        ),
+        body,
+    )
+    .await
+}
+
+pub async fn get_permissions(id: &str) -> Result<Value, String> {
+    get_json(&format!(
+        "/api/runs/{}/permissions",
+        urlencoding::encode(id)
+    ))
+    .await
+}
+
+pub async fn reply_permission(
+    run_id: &str,
+    request_id: &str,
+    body: &Value,
+) -> Result<Value, String> {
+    post_json(
+        &format!(
+            "/api/runs/{}/permissions/{}/reply",
+            urlencoding::encode(run_id),
+            urlencoding::encode(request_id)
+        ),
+        body,
+    )
+    .await
+}
+
+/// Lê um artefato textual do run. `kind` é restrito pelo servidor.
+pub async fn get_report(
+    run_id: &str,
+    kind: &str,
+    file: Option<&str>,
+    download: bool,
+) -> Result<String, String> {
+    let mut url = format!(
+        "/api/runs/{}/report/{}",
+        urlencoding::encode(run_id),
+        urlencoding::encode(kind)
+    );
+    let mut sep = '?';
+    if let Some(f) = file {
+        url.push_str(&format!("{sep}file={}", urlencoding::encode(f)));
+        sep = '&';
+    }
+    if download {
+        url.push_str(&format!("{sep}download=1"));
+    }
+    fetch_raw("GET", &url, None, "*/*").await
+}
+
+/// Lê o relatório Markdown já renderizado e sanitizado pelo servidor.
+pub async fn get_report_html(run_id: &str) -> Result<String, String> {
+    let url = format!(
+        "/api/runs/{}/report/markdown?format=html",
+        urlencoding::encode(run_id)
+    );
+    fetch_raw("GET", &url, None, "text/html").await
+}
+
+/// URL para download direto de um artefato (mesma origem).
+pub fn report_download_url(run_id: &str, kind: &str, file: Option<&str>) -> String {
+    let mut url = format!(
+        "/api/runs/{}/report/{}?download=1",
+        urlencoding::encode(run_id),
+        urlencoding::encode(kind)
+    );
+    if let Some(f) = file {
+        url.push_str(&format!("&file={}", urlencoding::encode(f)));
+    }
+    url
+}
+
+/// Assina o SSE same-origin. Retorna o handle para fechar quando a tela sair.
+pub fn subscribe_events(on_event: impl Fn(Value) + 'static) -> Option<web_sys::EventSource> {
+    let es = web_sys::EventSource::new("/api/events").ok()?;
+    let cb = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::MessageEvent)>::new(
+        move |ev: web_sys::MessageEvent| {
+            let data = ev.data();
+            if let Some(text) = data.as_string() {
+                if let Ok(value) = serde_json::from_str::<Value>(&text) {
+                    on_event(value);
+                }
+            }
+        },
+    );
+    es.set_onmessage(Some(cb.as_ref().unchecked_ref()));
+    cb.forget();
+    Some(es)
 }

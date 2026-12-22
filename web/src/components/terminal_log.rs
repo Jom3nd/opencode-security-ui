@@ -1,33 +1,54 @@
+//! Terminal de logs/mensagens reais da sessão OpenCode com auto-scroll e pausa.
+
+use crate::view_model::LogEntry;
 use leptos::prelude::*;
 
 #[component]
-pub fn TerminalLog(run_id: impl Fn() -> String + Copy + 'static) -> impl IntoView {
-    let entries = RwSignal::new(vec!["> aguardando eventos da sessão…".to_string()]);
+pub fn TerminalLog(entries: Signal<Vec<LogEntry>>) -> impl IntoView {
     let autoscroll = RwSignal::new(true);
 
-    let append = move |line: String| {
-        entries.update(|e| {
-            e.push(line);
-            if e.len() > 500 {
-                e.remove(0);
-            }
-        });
-    };
-
     view! {
-        <div class="terminal-card">
-            <div class="terminal-header">
-                <span>"SESSION_LOG"</span>
-                <label>
+        <div class="terminal">
+            <div class="terminal-toolbar">
+                <span class="terminal-title">"SESSION_LOG // EVENTOS REAIS"</span>
+                <label class="toggle-inline">
                     <input
                         type="checkbox"
-                        prop:checked=autoscroll
+                        prop:checked=move || autoscroll.get()
+                        on:change=move |ev| autoscroll.set(event_target_checked(&ev))
                     />
-                    "auto-scroll"
+                    {move || if autoscroll.get() { "AUTO-SCROLL ON" } else { "PAUSADO" }}
                 </label>
             </div>
-            <div class="terminal-body" prop:scrollTop=move || if autoscroll.get() { 99999 } else { 0 }>
-                {move || entries.get().iter().map(|l| view! { <div class="log-line">{l}</div> }).collect::<Vec<_>>()}
+            <div
+                class="terminal-body scroll-area"
+                prop:scrollTop=move || if autoscroll.get() { 999_999 } else { 0 }
+            >
+                {move || {
+                    let list = entries.get();
+                    if list.is_empty() {
+                        view! {
+                            <div class="terminal-line">
+                                <span class="terminal-ts">"--:--"</span>
+                                <span class="terminal-msg warn">"Aguardando eventos da sessão OpenCode…"</span>
+                            </div>
+                        }.into_any()
+                    } else {
+                        view! {
+                            <div>
+                                {list.into_iter().map(|entry| {
+                                    let cls = format!("terminal-msg {}", entry.level);
+                                    view! {
+                                        <div class="terminal-line">
+                                            <span class="terminal-ts">{entry.ts}</span>
+                                            <span class=cls>{entry.text}</span>
+                                        </div>
+                                    }
+                                }).collect::<Vec<_>>()}
+                            </div>
+                        }.into_any()
+                    }
+                }}
             </div>
         </div>
     }

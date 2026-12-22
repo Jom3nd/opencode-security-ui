@@ -1,84 +1,98 @@
-use secrecy::SecretString;
-use thiserror::Error;
+//! Erros do servidor com sanitização de segredos (§9.6).
+//! A mensagem pública nunca expõe tokens, chaves ou cabeçalhos de autorização.
 
-#[derive(Debug, Error)]
+use serde::Serialize;
+use thiserror::Error;
+use url::ParseError as UrlParseError;
+
+#[derive(Debug, Clone, Error, Serialize)]
+#[serde(rename_all = "snake_case", tag = "code", content = "message")]
 pub enum ServerError {
-    #[error("configuração: {0}")]
+    #[error("configuração inválida: {0}")]
     Config(String),
-    #[error("open: {0}")]
-    OpenCode(String),
-    #[error("banco de dados: {0}")]
-    Database(String),
+    #[error("não autorizado")]
+    Unauthorized,
     #[error("não encontrado: {0}")]
     NotFound(String),
-    #[error("inválido: {0}")]
-    Invalid(String),
-    #[error("interna: {0}")]
-    Internal(String),
+    #[error("solicitação inválida: {0}")]
+    BadRequest(String),
+    #[error("falha de transporte ao comunicar com o OpenCode")]
+    Transport(String),
+    #[error("resposta inesperada do OpenCode: {0}")]
+    Upstream(String),
+    #[error("artefato não disponível: {0}")]
+    ArtifactMissing(String),
+    #[error("caminho de artefato não permitido: {0}")]
+    ArtifactPath(String),
+    #[error("banco de dados do histórico indisponível: {0}")]
+    History(String),
+    #[error("interno")]
+    Internal,
 }
 
 impl ServerError {
-    pub fn code(&self) -> &'static str {
-        match self {
-            ServerError::Config(_) => "config",
-            ServerError::OpenCode(_) => "opencode",
-            ServerError::Database(_) => "database",
-            ServerError::NotFound(_) => "not_found",
-            ServerError::Invalid(_) => "invalid",
-            ServerError::Internal(_) => "internal",
-        }
+    pub fn config(msg: impl Into<String>) -> Self {
+        Self::Config(msg.into())
     }
-
-    /// Mensagem pública segura: nunca expõe tokens, chaves ou caminhos internos.
-    pub fn public_message(&self) -> String {
-        match self {
-            ServerError::Config(m) => format!("configuração: {}", m),
-            ServerError::OpenCode(_) => "falha ao comunicar com o OpenCode".into(),
-            ServerError::Database(_) => "falha no banco de dados local".into(),
-            ServerError::NotFound(m) => format!("não encontrado: {}", m),
-            ServerError::Invalid(m) => format!("requisição inválida: {}", m),
-            ServerError::Internal(_) => "erro interno do servidor".into(),
-        }
+    pub fn not_found(msg: impl Into<String>) -> Self {
+        Self::NotFound(msg.into())
     }
-}
-
-impl From<rusqlite::Error> for ServerError {
-    fn from(e: rusqlite::Error) -> Self {
-        ServerError::Database(e.to_string())
+    pub fn bad_request(msg: impl Into<String>) -> Self {
+        Self::BadRequest(msg.into())
     }
-}
-
-impl From<reqwest::Error> for ServerError {
-    fn from(e: reqwest::Error) -> Self {
-        ServerError::OpenCode(e.to_string())
+    pub fn transport(msg: impl Into<String>) -> Self {
+        Self::Transport(msg.into())
     }
-}
-
-impl From<url::ParseError> for ServerError {
-    fn from(e: url::ParseError) -> Self {
-        ServerError::Config(format!("URL inválida: {}", e))
+    pub fn upstream(msg: impl Into<String>) -> Self {
+        Self::Upstream(msg.into())
     }
-}
-
-impl From<serde_json::Error> for ServerError {
-    fn from(e: serde_json::Error) -> Self {
-        ServerError::Internal(format!("decode: {}", e))
+    pub fn artifact_missing(msg: impl Into<String>) -> Self {
+        Self::ArtifactMissing(msg.into())
+    }
+    pub fn artifact_path(msg: impl Into<String>) -> Self {
+        Self::ArtifactPath(msg.into())
+    }
+    pub fn history(msg: impl Into<String>) -> Self {
+        Self::History(msg.into())
     }
 }
 
 impl From<std::io::Error> for ServerError {
     fn from(e: std::io::Error) -> Self {
-        ServerError::Database(e.to_string())
+        Self::history(e.to_string())
     }
 }
 
-pub type Result<T> = std::result::Result<T, ServerError>;
+impl From<UrlParseError> for ServerError {
+    fn from(e: UrlParseError) -> Self {
+        Self::config(format!("URL inválida: {e}"))
+    }
+}
 
-#[derive(Debug, Clone)]
-pub struct SecretStringWrapper(pub SecretString);
+/// Resposta de erro da API HTTP (sempre sem segredos).
+#[derive(Debug, Clone, Serialize)]
+pub struct ApiError {
+    pub code: String,
+    pub message: String,
+}
 
-impl std::fmt::Display for SecretStringWrapper {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "[redacted]")
+impl ApiError {
+    pub fn from_server_error(e: &ServerError) -> Self {
+        let code = match e {
+            ServerError::Config(_) => "config_error",
+            ServerError::Unauthorized => "unauthorized",
+            ServerError::NotFound(_) => "not_found",
+            ServerError::BadRequest(_) => "bad_request",
+            ServerError::Transport(_) => "transport_error",
+            ServerError::Upstream(_) => "upstream_error",
+            ServerError::ArtifactMissing(_) => "artifact_missing",
+            ServerError::ArtifactPath(_) => "artifact_path",
+            ServerError::History(_) => "history_error",
+            ServerError::Internal => "internal_error",
+        };
+        Self {
+            code: code.to_string(),
+            message: e.to_string(),
+        }
     }
 }

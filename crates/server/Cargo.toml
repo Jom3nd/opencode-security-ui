@@ -4,25 +4,26 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-opencode-security-shared = { path = "../shared" }
-
 axum = "0.8"
-tokio = { version = "1", features = ["full"] }
-reqwest = { version = "0.12", features = ["json"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+ureq = { version = "2.11", default-features = false, features = ["json"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 secrecy = "0.8"
-rusqlite = { version = "0.33", features = ["bundled"] }
-chrono = { version = "0.4", features = ["serde"] }
-uuid = { version = "1", features = ["v4"] }
-tower-http = "0.5"
+tower-http = { version = "0.6", features = ["fs", "trace", "timeout"] }
+pulldown-cmark = "0.9"
+ammonia = "4.2"
 thiserror = "1"
 url = "1"
-tracing = "0.1"
-tracing-subscriber = "0.3"
-bytes = "1"
-pulldown-cmark = "0.10"
-ammonia = "5"
+urlencoding = "2.1"
 
-[dev-dependencies]
-anyhow = "1"
-serde = { version = "1", features = ["derive"] }
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "opencode-security-server"
+path = "src/main.rs"
+
+[dependencies.opencode-security-shared]
+path = "../shared"

@@ -1,46 +1,43 @@
-mod config;
-mod error;
-mod history;
-mod http;
-mod opencode;
-mod runs;
-mod events;
-mod artifacts;
-mod report;
-
-use axum::Router;
-use opencode_security_shared::RunState;
-use std::net::SocketAddr;
+use opencode_security_server::{
+    AppState, config::ServerConfig, error::ServerError, history::History, http::build_router,
+    opencode::OpenCodeClient,
+};
+use secrecy::ExposeSecret;
 use std::sync::Arc;
-use tokio::sync::Mutex;
-use tracing::{info, warn};
+use tokio::net::TcpListener;
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::fmt::init();
-
-    let config = config::ServerConfig::from_env()?;
-    info!(
-        "opencode-security-ui server starting on {}",
-        config.bind_addr
+async fn main() -> Result<(), ServerError> {
+    let config = ServerConfig::from_env()?;
+    let history = History::open(&config.database_path)?;
+    history.reconcile()?;
+    let client = OpenCodeClient::new(
+        &config.public_url(),
+        config
+            .opencode_token
+            .clone()
+            .map(|t| t.expose_secret().clone()),
     );
+    let events = Arc::new(opencode_security_server::events::EventHub::new());
 
-    let history = history::History::open(std::path::Path::new(&config.database_path))?;
-    let history_arc = Arc::new(Mutex::new(history));
-    let opencode = opencode::OpenCodeClient::new(&config);
-    let run_service = runs::RunService::new(history_arc.clone(), opencode)?;
+    let state = Arc::new(AppState {
+        config,
+        client,
+        history,
+        events,
+    });
 
-    let app = http::build_router(config.clone(), history_arc, run_service)?;
+    let router = build_router(Arc::clone(&state));
 
-    let addr: SocketAddr = config.bind_addr.parse()?;
-    let listener = tokio::net::TcpListener::bind(addr).await?;
-    info!("listening on http://{}", addr);
+    let addr = state.config.bind_addr;
+    eprintln!("opencode-security-server listening on http://{addr} (loopback only)");
 
-    axum::serve(listener, app).await?;
+    let listener = TcpListener::bind(addr)
+        .await
+        .map_err(|e| ServerError::transport(format!("endereço {addr} indisponível: {e}")))?;
+    axum::serve(listener, router.into_make_service())
+        .await
+        .map_err(|e| ServerError::transport(format!("servidor: {e}")))?;
+
     Ok(())
-}
-
-#[allow(dead_code)]
-fn _placeholder() {
-    let _ = RunState::Draft;
 }
