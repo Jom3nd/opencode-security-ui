@@ -1,12 +1,10 @@
-//! Página Terminal — modal central com xterm.js, diretório, modelo e controles.
+﻿//! PÃ¡gina Terminal â€” modal central com xterm.js, diretÃ³rio, modelo e controles.
 
 use crate::api;
-use crate::components::nc::{
-    Alert, Button, Dialog, Input, Select,
-};
+use crate::components::nc::{Alert, Button, Dialog, Input, Select};
 use crate::state::{use_app_state, use_route_state};
 use crate::terminal_bridge::{clear, dispose, focus, mount, start, stop};
-use crate::view_model::{parse_fs_entries, parent_directory};
+use crate::view_model::{parent_directory, parse_fs_entries};
 use gloo_timers::callback::Timeout;
 use leptos::prelude::*;
 use std::rc::Rc;
@@ -17,7 +15,8 @@ use wasm_bindgen_futures::spawn_local;
 pub fn TerminalPage() -> impl IntoView {
     let state = use_app_state();
     let route_state = use_route_state();
-    let selected_model = use_context::<RwSignal<String>>().unwrap_or_else(|| RwSignal::new(String::new()));
+    let selected_model =
+        use_context::<RwSignal<String>>().unwrap_or_else(|| RwSignal::new(String::new()));
 
     // Modal state
     let modal_open = RwSignal::new(true);
@@ -44,7 +43,11 @@ pub fn TerminalPage() -> impl IntoView {
     // Status closure for bridge
     let status_closure = Rc::new(Closure::<dyn FnMut(String)>::new(move |json: String| {
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(&json) {
-            let s = val.get("state").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let s = val
+                .get("state")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
             if !s.is_empty() {
                 status.set(s.clone());
             }
@@ -66,15 +69,21 @@ pub fn TerminalPage() -> impl IntoView {
             match api::terminal_info().await {
                 Ok(info) => {
                     let shell = info.get("shell").and_then(|v| v.as_str()).unwrap_or("");
-                    let dir = info.get("default_directory").and_then(|v| v.as_str()).unwrap_or("");
-                    let avail = info.get("opencode_available").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let dir = info
+                        .get("default_directory")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let avail = info
+                        .get("opencode_available")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
                     shell_label.set(shell.to_string());
                     directory.set(dir.to_string());
                     opencode_available.set(avail);
                     picker_path.set(dir.to_string());
                 }
                 Err(e) => {
-                    error_msg.set(Some(format!("Falha ao carregar info do terminal: {}", e)));
+                    error_msg.set(Some(format!("Falha ao carregar info do terminal: {e}")));
                     status.set("error".to_string());
                 }
             }
@@ -106,7 +115,8 @@ pub fn TerminalPage() -> impl IntoView {
         let route_state = route_state;
         Timeout::new(200, move || {
             route_state.route.set(crate::state::Route::Console);
-        }).forget();
+        })
+        .forget();
     };
 
     let load_dir = move |path: String| {
@@ -153,11 +163,15 @@ pub fn TerminalPage() -> impl IntoView {
     let start_session = move |mode: &str| {
         let dir = directory.get();
         if dir.trim().is_empty() {
-            error_msg.set(Some("Selecione um diretório".to_string()));
+            error_msg.set(Some("Selecione um diretÃ³rio".to_string()));
             return;
         }
         error_msg.set(None);
-        let model = if mode == "opencode" { selected_model.get() } else { String::new() };
+        let model = if mode == "opencode" {
+            selected_model.get()
+        } else {
+            String::new()
+        };
         let options = serde_json::json!({
             "mode": mode,
             "directory": dir,
@@ -181,22 +195,18 @@ pub fn TerminalPage() -> impl IntoView {
     };
 
     // Status badge class
-    let status_class = Signal::derive(move || {
-        match status.get().as_ref() {
-            "starting" => "terminal-modal-status starting",
-            "running" => "terminal-modal-status running",
-            "error" => "terminal-modal-status error",
-            _ => "terminal-modal-status stopped",
-        }
+    let status_class = Signal::derive(move || match status.get().as_ref() {
+        "starting" => "terminal-modal-status starting",
+        "running" => "terminal-modal-status running",
+        "error" => "terminal-modal-status error",
+        _ => "terminal-modal-status stopped",
     });
 
-    let status_text = Signal::derive(move || {
-        match status.get().as_ref() {
-            "starting" => format!("INICIANDO {}", status_mode.get().to_uppercase()),
-            "running" => format!("{} ATIVO", status_mode.get().to_uppercase()),
-            "error" => format!("ERRO: {}", status_msg.get()),
-            _ => "PARADO".to_string(),
-        }
+    let status_text = Signal::derive(move || match status.get().as_ref() {
+        "starting" => format!("INICIANDO {}", status_mode.get().to_uppercase()),
+        "running" => format!("{} ATIVO", status_mode.get().to_uppercase()),
+        "error" => format!("ERRO: {}", status_msg.get()),
+        _ => "PARADO".to_string(),
     });
 
     view! {
@@ -221,7 +231,7 @@ pub fn TerminalPage() -> impl IntoView {
 
                     <div class="terminal-modal-toolbar">
                         <div class="terminal-toolbar-group">
-                            <span class="terminal-toolbar-label">"Diretório"</span>
+                            <span class="terminal-toolbar-label">"DiretÃ³rio"</span>
                             <div class="picker-bar" style="display: flex; gap: 0.45rem;">
                                 <Input
                                     class="terminal-toolbar-input"
@@ -242,7 +252,7 @@ pub fn TerminalPage() -> impl IntoView {
                                 value=Signal::derive(move || selected_model.get())
                                 on_change=Callback::new(move |v: String| selected_model.set(v))
                             >
-                                <option value="">"Padrão do OpenCode"</option>
+                                <option value="">"PadrÃ£o do OpenCode"</option>
                                 {move || state.catalog.get().models.into_iter().map(|m| {
                                     view! {
                                         <option value=m.id>{m.name}</option>
@@ -287,8 +297,8 @@ pub fn TerminalPage() -> impl IntoView {
 
                     <Dialog open=picker_open on_close=Callback::new(move |_| picker_open.set(false))>
                         <div class="dialog-header">
-                            <h3>"Selecionar Diretório"</h3>
-                            <Button class="ghost sm" on:click=close_modal>"✕"</Button>
+                            <h3>"Selecionar DiretÃ³rio"</h3>
+                            <Button class="ghost sm" on:click=close_modal>"âœ•"</Button>
                         </div>
                         <div class="picker-bar">
                             <Input
@@ -329,7 +339,7 @@ pub fn TerminalPage() -> impl IntoView {
                                         class="picker-item"
                                         on:click=move |_| {
                                             if is_dir {
-                                                let new_path = if is_dir { path.clone() } else { format!("{}/", path) };
+                                                let new_path = if is_dir { path.clone() } else { format!("{path}/") };
                                                 load_dir(new_path);
                                             } else {
                                                 select_dir(path.clone());
@@ -347,3 +357,6 @@ pub fn TerminalPage() -> impl IntoView {
         </Show>
     }
 }
+
+
+

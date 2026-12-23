@@ -1,16 +1,14 @@
 //! Endpoints de terminal: info e WebSocket PTY (same-origin).
 
 use crate::terminal::{
-    default_directory, origin_allowed, opencode_available, parse_start_message, shell_spec,
-    spawn_opencode, spawn_shell, StartRequest, TerminalMode,
+    StartRequest, TerminalMode, default_directory, opencode_available, origin_allowed,
+    parse_start_message, shell_spec, spawn_opencode, spawn_shell,
 };
 use axum::{
-    extract::{
-        ws::{Message, WebSocket, WebSocketUpgrade},
-    },
+    Json,
+    extract::ws::{Message, WebSocket, WebSocketUpgrade},
     http::StatusCode,
     response::IntoResponse,
-    Json,
 };
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
@@ -32,10 +30,7 @@ pub async fn info() -> impl IntoResponse {
 }
 
 /// `GET /api/terminal/ws` — upgrade WebSocket same-origin; primeira mensagem deve ser JSON `start`.
-pub async fn ws(
-    ws: WebSocketUpgrade,
-    headers: axum::http::HeaderMap,
-) -> impl IntoResponse {
+pub async fn ws(ws: WebSocketUpgrade, headers: axum::http::HeaderMap) -> impl IntoResponse {
     let origin = headers
         .get("origin")
         .and_then(|v| v.to_str().ok())
@@ -46,12 +41,15 @@ pub async fn ws(
         .map(str::trim);
 
     if !origin_allowed(origin, host) {
-        warn!("WebSocket terminal rejeitado: origin={:?} host={:?}", origin, host);
+        warn!(
+            "WebSocket terminal rejeitado: origin={:?} host={:?}",
+            origin, host
+        );
         return (StatusCode::FORBIDDEN, "origin não permitida").into_response();
     }
 
     ws.max_message_size(256 * 1024)
-        .on_upgrade(|socket| handle_socket(socket))
+        .on_upgrade(handle_socket)
 }
 
 async fn handle_socket(mut socket: WebSocket) {
@@ -65,7 +63,9 @@ async fn handle_socket(mut socket: WebSocket) {
             Err(e) => {
                 let _ = socket
                     .send(Message::Text(
-                        serde_json::json!({ "type": "error", "message": e }).to_string().into(),
+                        serde_json::json!({ "type": "error", "message": e })
+                            .to_string()
+                            .into(),
                     ))
                     .await;
                 return;
@@ -98,7 +98,9 @@ async fn handle_socket(mut socket: WebSocket) {
             error!("falha ao iniciar PTY: {}", e);
             let _ = socket
                 .send(Message::Text(
-                    serde_json::json!({ "type": "error", "message": e }).to_string().into(),
+                    serde_json::json!({ "type": "error", "message": e })
+                        .to_string()
+                        .into(),
                 ))
                 .await;
             return;
@@ -107,7 +109,9 @@ async fn handle_socket(mut socket: WebSocket) {
 
     let _ = socket
         .send(Message::Text(
-            serde_json::json!({ "type": "started", "mode": start.mode.as_str() }).to_string().into(),
+            serde_json::json!({ "type": "started", "mode": start.mode.as_str() })
+                .to_string()
+                .into(),
         ))
         .await;
 

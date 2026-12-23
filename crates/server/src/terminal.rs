@@ -60,7 +60,8 @@ fn clamp_dimensions(cols: u32, rows: u32) -> (usize, usize) {
 
 /// Interpreta e valida a primeira mensagem JSON enviada pelo cliente WebSocket.
 pub fn parse_start_message(input: &str) -> Result<StartRequest, String> {
-    let raw: RawStart = serde_json::from_str(input).map_err(|e| format!("mensagem inválida: {e}"))?;
+    let raw: RawStart =
+        serde_json::from_str(input).map_err(|e| format!("mensagem inválida: {e}"))?;
     if raw.kind != "start" {
         return Err("primeira mensagem deve ser do tipo start".to_string());
     }
@@ -70,7 +71,12 @@ pub fn parse_start_message(input: &str) -> Result<StartRequest, String> {
         _ => return Err("modo inválido (use shell ou opencode)".to_string()),
     };
     let directory = validate_directory(&raw.directory)?;
-    let model = match raw.model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+    let model = match raw
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+    {
         Some(model) if mode == TerminalMode::Opencode => {
             validate_model(model)?;
             Some(model.to_string())
@@ -463,12 +469,14 @@ mod tests {
         let existing = default_directory();
         assert!(validate_directory(&existing.to_string_lossy()).is_ok());
         assert!(validate_directory("relative/path").is_err());
-        assert!(validate_directory(&format!(
-            "{}{}__does_not_exist__",
-            std::env::temp_dir().display(),
-            std::path::MAIN_SEPARATOR
-        ))
-        .is_err());
+        assert!(
+            validate_directory(&format!(
+                "{}{}__does_not_exist__",
+                std::env::temp_dir().display(),
+                std::path::MAIN_SEPARATOR
+            ))
+            .is_err()
+        );
     }
 
     #[test]
@@ -490,10 +498,7 @@ mod tests {
             Some("http://127.0.0.1:9999"),
             Some("127.0.0.1:8080")
         ));
-        assert!(!origin_allowed(
-            Some("http://127.0.0.1:8080"),
-            None
-        ));
+        assert!(!origin_allowed(Some("http://127.0.0.1:8080"), None));
     }
 
     #[test]
@@ -516,9 +521,7 @@ mod tests {
         let dir_json = serde_json::to_string(&dir.to_string_lossy()).unwrap();
         let bad = [
             r#"{"type":"other","mode":"shell","directory":"."}"#.to_string(),
-            format!(
-                r#"{{"type":"start","mode":"rm","directory":{dir_json}}}"#
-            ),
+            format!(r#"{{"type":"start","mode":"rm","directory":{dir_json}}}"#),
             format!(
                 r#"{{"type":"start","mode":"opencode","directory":{dir_json},"model":"-evil"}}"#
             ),
