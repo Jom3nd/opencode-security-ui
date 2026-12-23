@@ -1,6 +1,8 @@
 //! API interna same-origin do servidor (§7.2).
 //! Allowlist de operações, validação de tipos, sem proxy genérico upstream.
 
+mod terminal; // módulo http/terminal.rs
+
 use crate::AppStateRef;
 use crate::artifacts::ArtifactManager;
 use crate::error::{ApiError, ServerError};
@@ -35,6 +37,9 @@ pub fn build_router(state: AppStateRef) -> Router {
             post(catalog_connect_key),
         )
         .route("/api/fs/list", post(fs_list))
+        // Terminal routes
+        .route("/api/terminal/info", get(terminal::info))
+        .route("/api/terminal/ws", get(terminal::ws))
         .route("/api/runs", get(list_runs).post(create_run))
         .route("/api/runs/{id}", get(get_run))
         .route("/api/runs/{id}/messages", get(get_messages))
