@@ -103,6 +103,10 @@ pub async fn connection() -> Result<Value, String> {
     get_json("/api/connection").await
 }
 
+pub async fn terminal_info() -> Result<Value, String> {
+    get_json("/api/terminal/info").await
+}
+
 pub async fn catalog(kind: &str) -> Result<Value, String> {
     get_json(&format!("/api/catalog/{kind}")).await
 }

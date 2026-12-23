@@ -8,6 +8,7 @@ use serde_json::Value;
 pub enum Route {
     Console,
     History,
+    Terminal,
     Run(String),
     RunReport(String),
 }
@@ -17,6 +18,9 @@ pub fn parse_route(path: &str) -> Route {
     let path = path.trim_end_matches('/');
     if path == "/history" {
         return Route::History;
+    }
+    if path == "/terminal" {
+        return Route::Terminal;
     }
     if let Some(rest) = path.strip_prefix("/runs/") {
         let mut parts = rest.split('/');

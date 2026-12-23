@@ -3,7 +3,7 @@
 
 use crate::api;
 use crate::components::SettingsSheet;
-use crate::pages::{ConsolePage, HistoryPage, ReportPage, RunPage};
+use crate::pages::{ConsolePage, HistoryPage, ReportPage, RunPage, TerminalPage};
 use crate::state::{
     ConnectionState, Route, current_pathname, navigate, parse_command_names, parse_integrations,
     parse_models, parse_route, provide_app_state, provide_route_state,
@@ -149,12 +149,26 @@ pub fn App() -> impl IntoView {
                 >
                     "HISTÓRICO"
                 </button>
+                <button
+                    type="button"
+                    class=move || {
+                        if matches!(route_state.route.get(), Route::Terminal) {
+                            "nav-tab active"
+                        } else {
+                            "nav-tab"
+                        }
+                    }
+                    on:click=move |_| navigate("/terminal")
+                >
+                    "TERMINAL"
+                </button>
             </nav>
 
             <main class="app-main">
                 {move || match route_state.route.get() {
                     Route::Console => view! { <ConsolePage /> }.into_any(),
                     Route::History => view! { <HistoryPage /> }.into_any(),
+                    Route::Terminal => view! { <TerminalPage /> }.into_any(),
                     Route::Run(id) => view! { <RunPage run_id=id /> }.into_any(),
                     Route::RunReport(id) => view! { <ReportPage run_id=id /> }.into_any(),
                 }}
