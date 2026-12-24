@@ -112,6 +112,15 @@ pub struct ConnectionState {
     pub version: Option<String>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct UpdateStatus {
+    pub available: bool,
+    pub current_version: String,
+    pub latest_version: Option<String>,
+    pub download_url: Option<String>,
+    pub mandatory: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ModelOption {
     pub id: String,
@@ -142,6 +151,7 @@ pub struct AppState {
     pub catalog: RwSignal<Catalog>,
     pub prefs: RwSignal<VisualPreferences>,
     pub error: RwSignal<Option<String>>,
+    pub update: RwSignal<UpdateStatus>,
 }
 
 impl AppState {
@@ -151,6 +161,7 @@ impl AppState {
             catalog: RwSignal::new(Catalog::default()),
             prefs: RwSignal::new(load_preferences()),
             error: RwSignal::new(None),
+            update: RwSignal::new(UpdateStatus::default()),
         }
     }
 }

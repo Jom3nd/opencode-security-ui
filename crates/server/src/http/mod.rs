@@ -2,6 +2,7 @@
 //! Allowlist de operações, validação de tipos, sem proxy genérico upstream.
 
 mod terminal; // módulo http/terminal.rs
+mod updater; // módulo http/updater.rs
 
 use crate::AppStateRef;
 use crate::artifacts::ArtifactManager;
@@ -53,6 +54,7 @@ pub fn build_router(state: AppStateRef) -> Router {
         )
         .route("/api/runs/{id}/report/{kind}", get(get_report))
         .route("/api/events", get(events_stream))
+        .merge(updater::routes())
         .layer(DefaultBodyLimit::max(64 * 1024))
         .fallback_service(ServeDir::new(dist).fallback(get(spa_fallback)))
         .with_state(state)

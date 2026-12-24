@@ -269,6 +269,18 @@ header.app-header {
 
 .conn-chip.online { color: var(--primary); border-color: var(--primary-dim); }
 
+.update-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.6rem;
+  border: 1px solid var(--warn);
+  border-radius: 4px;
+  font-size: 0.85rem;
+  color: var(--warn);
+  background: var(--panel);
+}
+
 nav.app-nav {
   display: flex;
   gap: 0.1rem;

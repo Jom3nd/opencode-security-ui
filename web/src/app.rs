@@ -5,8 +5,8 @@ use crate::api;
 use crate::components::SettingsSheet;
 use crate::pages::{ConsolePage, HistoryPage, ReportPage, RunPage, TerminalPage};
 use crate::state::{
-    ConnectionState, Route, current_pathname, navigate, parse_command_names, parse_integrations,
-    parse_models, parse_route, provide_app_state, provide_route_state,
+    ConnectionState, Route, UpdateStatus, current_pathname, navigate, parse_command_names,
+    parse_integrations, parse_models, parse_route, provide_app_state, provide_route_state,
 };
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -78,6 +78,31 @@ pub fn App() -> impl IntoView {
                 let parsed = parse_integrations(&integrations);
                 state.catalog.update(|c| c.integrations = parsed);
             }
+            if let Ok(update) = api::app_update().await {
+                state.update.set(UpdateStatus {
+                    available: update
+                        .get("available")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                    current_version: update
+                        .get("current_version")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    latest_version: update
+                        .get("latest_version")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string()),
+                    download_url: update
+                        .get("download_url")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string()),
+                    mandatory: update
+                        .get("mandatory")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
+                });
+            }
         });
     });
 
@@ -119,6 +144,25 @@ pub fn App() -> impl IntoView {
                             "SYSTEM: OFFLINE".to_string()
                         }}
                     </span>
+                    {move || state.update.get().available.then_some(view! {
+                        <div class="update-chip">
+                            <span>
+                                {move || format!("Nova versão: {}", state.update.get().latest_version.clone().unwrap_or_default())}
+                            </span>
+                            <button
+                                type="button"
+                                class="btn"
+                                on:click=move |_| {
+                                    let url = state.update.get().download_url.clone().unwrap_or_default();
+                                    spawn_local(async move {
+                                        let _ = api::app_update_execute(&url).await;
+                                    });
+                                }
+                            >
+                                "Atualizar"
+                            </button>
+                        </div>
+                    })}
                 </div>
             </header>
 

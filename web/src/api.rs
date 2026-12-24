@@ -103,6 +103,18 @@ pub async fn connection() -> Result<Value, String> {
     get_json("/api/connection").await
 }
 
+pub async fn app_update() -> Result<Value, String> {
+    get_json("/api/app/update").await
+}
+
+pub async fn app_update_execute(download_url: &str) -> Result<Value, String> {
+    post_json(
+        "/api/app/update/execute",
+        &serde_json::json!({ "download_url": download_url }),
+    )
+    .await
+}
+
 pub async fn terminal_info() -> Result<Value, String> {
     get_json("/api/terminal/info").await
 }
