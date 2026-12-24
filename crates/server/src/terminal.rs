@@ -247,6 +247,33 @@ pub fn shell_spec() -> (String, Vec<String>) {
 }
 
 fn resolve_opencode_binary() -> Option<PathBuf> {
+    // Garante que diretórios globais do npm e do cargo estejam no PATH,
+    // onde o OpenCode CLI costuma ser instalado (ex.: npm i -g opencode-ai).
+    if cfg!(windows) {
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            for extra in [
+                format!("{profile}\\AppData\\Roaming\\npm"),
+                format!("{profile}\\.cargo\\bin"),
+            ] {
+                let p = PathBuf::from(&extra);
+                if p.is_dir() {
+                    let new_paths: Vec<PathBuf> =
+                        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+                    if !new_paths.contains(&p) {
+                        let mut all = new_paths;
+                        all.push(p.clone());
+                        let joined = all
+                            .iter()
+                            .map(|p| p.to_string_lossy().into_owned())
+                            .collect::<Vec<_>>()
+                            .join(";");
+                        unsafe { std::env::set_var("PATH", &joined) };
+                    }
+                }
+            }
+        }
+    }
+
     if let Ok(configured) = std::env::var("OPENCODE_BIN") {
         let configured = configured.trim();
         if !configured.is_empty() {

@@ -1,4 +1,4 @@
-﻿//! PÃ¡gina Terminal â€” modal central com xterm.js, diretÃ³rio, modelo e controles.
+//! PÃ¡gina Terminal â€” modal central com xterm.js, diretÃ³rio, modelo e controles.
 
 use crate::api;
 use crate::components::nc::{Alert, Button, Dialog, Input, Select};
@@ -163,7 +163,7 @@ pub fn TerminalPage() -> impl IntoView {
     let start_session = move |mode: &str| {
         let dir = directory.get();
         if dir.trim().is_empty() {
-            error_msg.set(Some("Selecione um diretÃ³rio".to_string()));
+            error_msg.set(Some("Selecione um diretório".to_string()));
             return;
         }
         error_msg.set(None);
@@ -231,7 +231,7 @@ pub fn TerminalPage() -> impl IntoView {
 
                     <div class="terminal-modal-toolbar">
                         <div class="terminal-toolbar-group">
-                            <span class="terminal-toolbar-label">"DiretÃ³rio"</span>
+                            <span class="terminal-toolbar-label">"Diretório"</span>
                             <div class="picker-bar" style="display: flex; gap: 0.45rem;">
                                 <Input
                                     class="terminal-toolbar-input"
@@ -252,7 +252,7 @@ pub fn TerminalPage() -> impl IntoView {
                                 value=Signal::derive(move || selected_model.get())
                                 on_change=Callback::new(move |v: String| selected_model.set(v))
                             >
-                                <option value="">"PadrÃ£o do OpenCode"</option>
+                                <option value="">"Padrão do OpenCode"</option>
                                 {move || state.catalog.get().models.into_iter().map(|m| {
                                     view! {
                                         <option value=m.id>{m.name}</option>
@@ -297,8 +297,8 @@ pub fn TerminalPage() -> impl IntoView {
 
                     <Dialog open=picker_open on_close=Callback::new(move |_| picker_open.set(false))>
                         <div class="dialog-header">
-                            <h3>"Selecionar DiretÃ³rio"</h3>
-                            <Button class="ghost sm" on:click=close_modal>"âœ•"</Button>
+                            <h3>"Selecionar Diretório"</h3>
+                            <Button class="ghost sm" on:click=close_modal>"✕"</Button>
                         </div>
                         <div class="picker-bar">
                             <Input
@@ -357,6 +357,3 @@ pub fn TerminalPage() -> impl IntoView {
         </Show>
     }
 }
-
-
-
