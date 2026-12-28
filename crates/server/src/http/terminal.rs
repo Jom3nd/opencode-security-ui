@@ -48,8 +48,7 @@ pub async fn ws(ws: WebSocketUpgrade, headers: axum::http::HeaderMap) -> impl In
         return (StatusCode::FORBIDDEN, "origin não permitida").into_response();
     }
 
-    ws.max_message_size(256 * 1024)
-        .on_upgrade(handle_socket)
+    ws.max_message_size(256 * 1024).on_upgrade(handle_socket)
 }
 
 async fn handle_socket(mut socket: WebSocket) {
@@ -83,19 +82,28 @@ async fn handle_socket(mut socket: WebSocket) {
 
     // Spawn PTY conforme modo
     let session_result = match start.mode {
-        TerminalMode::Shell => spawn_shell(&start.directory, start.cols, start.rows),
-        TerminalMode::Opencode => spawn_opencode(
-            &start.directory,
-            start.model.as_deref(),
-            start.cols,
-            start.rows,
-        ),
+        TerminalMode::Shell => {
+            info!("spawn shell no diretório: {}", start.directory.display());
+            spawn_shell(&start.directory, start.cols, start.rows)
+        }
+        TerminalMode::Opencode => {
+            info!("spawn opencode no diretório: {}", start.directory.display());
+            spawn_opencode(
+                &start.directory,
+                start.model.as_deref(),
+                start.cols,
+                start.rows,
+            )
+        }
     };
 
     let mut session = match session_result {
-        Ok(s) => s,
+        Ok(s) => {
+            info!("PTY iniciado com sucesso, modo={}", start.mode.as_str());
+            s
+        }
         Err(e) => {
-            error!("falha ao iniciar PTY: {}", e);
+            error!("falha ao iniciar PTY (modo={}): {}", start.mode.as_str(), e);
             let _ = socket
                 .send(Message::Text(
                     serde_json::json!({ "type": "error", "message": e })

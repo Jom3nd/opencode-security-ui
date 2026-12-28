@@ -43,6 +43,7 @@
     }
 
     function connectWebSocket(options) {
+        console.log('[OscTerminal] conectando WebSocket:', wsUrl);
         if (ws) {
             try { ws.close(); } catch (_) {}
             ws = null;
@@ -53,6 +54,7 @@
         ws.binaryType = 'arraybuffer';
 
         ws.onopen = () => {
+            console.log('[OscTerminal] WebSocket aberto, enviando start');
             sendStartMessage(options);
         };
 
@@ -61,8 +63,10 @@
                 try {
                     const json = JSON.parse(event.data);
                     if (json.type === 'started') {
+                        console.log('[OscTerminal] PTY iniciado, modo:', json.mode);
                         setStatus('running', json.mode, '');
                     } else if (json.type === 'error') {
+                        console.error('[OscTerminal] erro do servidor:', json.message);
                         setStatus('error', options.mode, json.message || 'erro desconhecido');
                         if (term) {
                             term.write('\r\n\x1b[31m[ERRO] ' + (json.message || 'erro desconhecido') + '\x1b[0m\r\n');
@@ -80,12 +84,19 @@
         };
 
         ws.onclose = () => {
-            if (currentMode !== 'stopped') {
+            console.log('[OscTerminal] WebSocket fechado, modo atual:', currentMode);
+            if (currentMode === 'starting') {
+                setStatus('error', options.mode, 'falha ao iniciar PTY (verifique se o shell ou opencode estão instalados)');
+                if (term) {
+                    term.write('\r\n\x1b[31m[ERRO] Falha ao iniciar o terminal. Verifique o console do navegador para detalhes.\x1b[0m\r\n');
+                }
+            } else if (currentMode !== 'stopped') {
                 setStatus('stopped', options.mode, 'conexão encerrada');
             }
         };
 
         ws.onerror = (err) => {
+            console.error('[OscTerminal] erro WebSocket:', err);
             setStatus('error', options.mode, 'erro de conexão WebSocket');
         };
     }
@@ -93,6 +104,7 @@
     function OscTerminal() {}
 
     OscTerminal.prototype.mount = function (hostId, onStatusJson) {
+        console.log('[OscTerminal] mount chamada:', hostId);
         hostEl = document.getElementById(hostId);
         if (!hostEl) {
             console.error('OscTerminal: host element not found:', hostId);
@@ -148,10 +160,15 @@
         });
 
         setStatus('stopped', 'shell', 'pronto');
+        console.log('[OscTerminal] mount concluído, terminal pronto');
     };
 
     OscTerminal.prototype.start = function (optionsJson) {
-        if (!term) return;
+        console.log('[OscTerminal] start chamada com:', optionsJson);
+        if (!term) {
+            console.error('[OscTerminal] start ignorada: term não inicializado (mount não executado)');
+            return;
+        }
         let options;
         try {
             options = JSON.parse(optionsJson);

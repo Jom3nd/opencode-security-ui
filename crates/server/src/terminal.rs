@@ -233,7 +233,8 @@ pub fn shell_spec() -> (String, Vec<String>) {
             .or_else(|| find_in_path(&["powershell.exe"]))
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|| "powershell.exe".to_string());
-        (shell, vec!["-NoLogo".to_string()])
+        // -NoExit mantém o shell aberto dentro do PTY após comandos iniciais.
+        (shell, vec!["-NoLogo".to_string(), "-NoExit".to_string()])
     }
     #[cfg(not(windows))]
     {
@@ -258,7 +259,8 @@ fn resolve_opencode_binary() -> Option<PathBuf> {
                 let p = PathBuf::from(&extra);
                 if p.is_dir() {
                     let new_paths: Vec<PathBuf> =
-                        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+                        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+                            .collect();
                     if !new_paths.contains(&p) {
                         let mut all = new_paths;
                         all.push(p.clone());
