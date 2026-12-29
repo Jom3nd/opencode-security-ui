@@ -2,7 +2,6 @@ use opencode_security_server::{
     AppState, config::ServerConfig, error::ServerError, history::History, http::build_router,
     opencode::OpenCodeClient,
 };
-use secrecy::ExposeSecret;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
@@ -11,13 +10,7 @@ async fn main() -> Result<(), ServerError> {
     let config = ServerConfig::from_env()?;
     let history = History::open(&config.database_path)?;
     history.reconcile()?;
-    let client = OpenCodeClient::new(
-        &config.public_url(),
-        config
-            .opencode_token
-            .clone()
-            .map(|t| t.expose_secret().clone()),
-    );
+    let client = OpenCodeClient::new(&config.public_url(), config.authorization_header());
     let events = Arc::new(opencode_security_server::events::EventHub::new());
 
     let state = Arc::new(AppState {

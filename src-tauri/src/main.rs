@@ -4,7 +4,6 @@ use opencode_security_server::{
     AppState, config::ServerConfig, events::EventHub, history::History, http::build_router,
     opencode::OpenCodeClient,
 };
-use secrecy::ExposeSecret;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -53,13 +52,7 @@ fn spawn_embedded_server() -> Result<SocketAddr, String> {
     let history = History::open(&config.database_path).map_err(|e| format!("histórico: {e}"))?;
     history.reconcile().map_err(|e| format!("reconcile: {e}"))?;
 
-    let client = OpenCodeClient::new(
-        &config.public_url(),
-        config
-            .opencode_token
-            .clone()
-            .map(|t| t.expose_secret().clone()),
-    );
+    let client = OpenCodeClient::new(&config.public_url(), config.authorization_header());
     let events = Arc::new(EventHub::new());
     let state = Arc::new(AppState {
         config,

@@ -247,7 +247,7 @@ pub fn shell_spec() -> (String, Vec<String>) {
     }
 }
 
-fn resolve_opencode_binary() -> Option<PathBuf> {
+pub(crate) fn resolve_opencode_binary() -> Option<PathBuf> {
     // Garante que diretórios globais do npm e do cargo estejam no PATH,
     // onde o OpenCode CLI costuma ser instalado (ex.: npm i -g opencode-ai).
     if cfg!(windows) {

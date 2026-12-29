@@ -9,17 +9,17 @@ use std::time::Duration;
 
 const JSON: &str = "application/json";
 
-/// Cliente da API OpenCode. O token é opcional e nunca sai do servidor.
+/// Cliente da API OpenCode. A credencial é opcional e nunca sai do servidor.
 pub struct OpenCodeClient {
     base: String,
-    token: Option<String>,
+    authorization: Option<String>,
 }
 
 impl OpenCodeClient {
-    pub fn new(base: &str, token: Option<String>) -> Self {
+    pub fn new(base: &str, authorization: Option<String>) -> Self {
         Self {
             base: base.trim_end_matches('/').to_string(),
-            token,
+            authorization,
         }
     }
 
@@ -35,7 +35,7 @@ impl OpenCodeClient {
     fn request<T>(
         method: &str,
         url: &str,
-        token: &Option<String>,
+        authorization: &Option<String>,
         body: Option<&Value>,
     ) -> Result<T, ServerError>
     where
@@ -43,8 +43,8 @@ impl OpenCodeClient {
     {
         let mut req = Self::agent().request(method, url);
         req = req.set("Accept", JSON);
-        if let Some(t) = token {
-            req = req.set("Authorization", &format!("Bearer {t}"));
+        if let Some(auth) = authorization {
+            req = req.set("Authorization", auth);
         }
         let result = match body {
             Some(b) => {
@@ -84,10 +84,10 @@ impl OpenCodeClient {
 
     async fn get_json(&self, path: &str) -> Result<Value, ServerError> {
         let base = self.base.clone();
-        let token = self.token.clone();
+        let authorization = self.authorization.clone();
         let path = path.to_string();
         tokio::task::spawn_blocking(move || {
-            Self::request::<Value>("GET", &format!("{base}{path}"), &token, None)
+            Self::request::<Value>("GET", &format!("{base}{path}"), &authorization, None)
         })
         .await
         .map_err(|e| ServerError::transport(format!("join: {e}")))?
@@ -100,11 +100,16 @@ impl OpenCodeClient {
         body: Option<Value>,
     ) -> Result<Value, ServerError> {
         let base = self.base.clone();
-        let token = self.token.clone();
+        let authorization = self.authorization.clone();
         let path = path.to_string();
         let method = method.to_string();
         tokio::task::spawn_blocking(move || {
-            Self::request::<Value>(&method, &format!("{base}{path}"), &token, body.as_ref())
+            Self::request::<Value>(
+                &method,
+                &format!("{base}{path}"),
+                &authorization,
+                body.as_ref(),
+            )
         })
         .await
         .map_err(|e| ServerError::transport(format!("join: {e}")))?
