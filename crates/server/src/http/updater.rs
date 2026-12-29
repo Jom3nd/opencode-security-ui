@@ -1,7 +1,6 @@
 //! Verificação e execução de atualização do aplicativo.
-//! Manifest (JSON) lido de `UPDATE_MANIFEST_URL` (env).
-//! Exemplo: { "version": "0.2.0", "download_url": "https://.../setup.exe", "mandatory": false }
-//! Sem a variável → nenhuma atualização disponível.
+//! Manifest (JSON) lido de `UPDATE_MANIFEST_URL` (env) ou da URL padrão do repositório.
+//! Exemplo: { "version": "0.2.1", "download_url": "https://.../setup.exe", "mandatory": false }
 //! O navegador apenas chama os endpoints same-origin; o download/execução roda no servidor local.
 
 use crate::AppStateRef;
@@ -16,6 +15,8 @@ use std::process::Command;
 use tokio::task::spawn_blocking;
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+const DEFAULT_MANIFEST_URL: &str =
+    "https://raw.githubusercontent.com/Jom3nd/opencode-security-ui/master/update-manifest.json";
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct UpdateInfo {
@@ -44,7 +45,8 @@ pub async fn check(
     let manifest_url = query
         .manifest_url
         .or_else(|| std::env::var("UPDATE_MANIFEST_URL").ok())
-        .unwrap_or_default();
+        .filter(|url| !url.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_MANIFEST_URL.to_string());
 
     let mut info = UpdateInfo {
         current_version: APP_VERSION.to_string(),
@@ -121,10 +123,15 @@ fn download_and_install(url: &str) -> Result<(), String> {
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut resp.into_reader(), &mut bytes)
         .map_err(|e| format!("read: {e}"))?;
-    let tmp = std::env::temp_dir().join("opencode-security-update.bin");
+    let tmp = std::env::temp_dir().join("opencode-security-update.exe");
     std::fs::write(&tmp, &bytes).map_err(|e| format!("write: {e}"))?;
-    let _ = Command::new(&tmp).arg("/S").status();
-    let _ = Command::new(&tmp).status();
+    let status = Command::new(&tmp)
+        .arg("/S")
+        .status()
+        .map_err(|e| format!("executar instalador: {e}"))?;
+    if !status.success() {
+        return Err(format!("instalador retornou {status}"));
+    }
     Ok(())
 }
 
