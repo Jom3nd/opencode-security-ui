@@ -1,4 +1,19 @@
 /* OpenCode Security UI — terminal overrides (§8.2, §8.3) */
+
+/* Terminal modal animations */
+@keyframes fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes modal-slide-up {
+  from { opacity: 0; transform: translateY(30px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes modal-slide-down {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(30px) scale(0.98); }
+}
+
 .terminal-line {
   display: flex;
   gap: 0.6rem;
@@ -691,6 +706,151 @@ table.security-table tbody tr:nth-child(5) { animation-delay: 120ms; }
 /* History table rows */
 .history-row {
   animation: fade-in var(--duration-fast) var(--ease-out-expo) backwards;
+}
+
+/* Terminal modal — central overlay (§8.2) */
+.terminal-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.85);
+  backdrop-filter: blur(4px);
+  animation: fade-in var(--duration-fast) var(--ease-out-expo);
+}
+.terminal-modal-overlay.closing {
+  animation: fade-out var(--duration-fast) var(--ease-in-expo) forwards;
+}
+.terminal-modal {
+  position: relative;
+  z-index: 401;
+  width: 92vw;
+  max-width: 1100px;
+  height: 85vh;
+  max-height: 800px;
+  min-height: 420px;
+  background: var(--panel);
+  border: 1px solid var(--primary-dim);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: modal-slide-up var(--duration-normal) var(--ease-out-expo);
+}
+.terminal-modal.closing {
+  animation: modal-slide-down var(--duration-fast) var(--ease-in-expo) forwards;
+}
+.terminal-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.85rem 1rem;
+  border-bottom: 1px solid var(--panel-border);
+  background: linear-gradient(180deg, rgba(90, 247, 142, 0.08), transparent);
+}
+.terminal-modal-title {
+  margin: 0;
+  font-size: 0.85rem;
+  letter-spacing: 0.14em;
+  color: var(--primary);
+  text-transform: uppercase;
+  font-weight: 700;
+}
+.terminal-modal-status {
+  font-size: 0.65rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(90, 247, 142, 0.12);
+  color: var(--primary);
+  font-weight: 600;
+}
+.terminal-modal-status.starting { background: rgba(243, 196, 67, 0.15); color: #f3c443; }
+.terminal-modal-status.running { background: rgba(90, 247, 142, 0.18); color: var(--primary); }
+.terminal-modal-status.error { background: rgba(122, 34, 34, 0.18); color: #ff9a8d; }
+.terminal-modal-status.stopped { background: rgba(90, 247, 142, 0.08); color: var(--text-muted); }
+.terminal-modal-close {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0.35rem;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: color var(--duration-fast), background var(--duration-fast);
+}
+.terminal-modal-close:hover { color: var(--danger); background: rgba(122, 34, 34, 0.12); }
+.terminal-modal-toolbar {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(200px, 280px) auto;
+  gap: 0.75rem;
+  align-items: end;
+  padding: 0.85rem 1rem;
+  border-bottom: 1px solid var(--panel-border);
+  background: var(--panel);
+}
+.terminal-toolbar-group { display: flex; flex-direction: column; gap: 0.35rem; min-width: 0; }
+.terminal-toolbar-label {
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.terminal-toolbar-input {
+  width: 100%;
+  min-width: 0;
+}
+.terminal-toolbar-select {
+  width: 100%;
+  min-width: 0;
+}
+.terminal-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: end;
+  justify-content: flex-end;
+}
+.terminal-modal-host {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0.75rem;
+  overflow: hidden;
+}
+.terminal-host {
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--panel-border);
+  border-radius: 4px;
+  background: #030806;
+  overflow: hidden;
+}
+.terminal-host .xterm,
+.terminal-host .xterm-viewport {
+  height: 100%;
+}
+@media (max-width: 760px) {
+  .terminal-modal { width: 98vw; height: 95vh; max-height: none; border-radius: 0; }
+  .terminal-modal-toolbar { grid-template-columns: 1fr; }
+  .terminal-toolbar-actions { justify-content: stretch; }
+  .terminal-toolbar-actions .btn { flex: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .terminal-modal-overlay,
+  .terminal-modal,
+  .terminal-modal-overlay.closing,
+  .terminal-modal.closing {
+    animation: none !important;
+  }
 }
 
 /* Findings table */

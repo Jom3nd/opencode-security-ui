@@ -11,6 +11,7 @@ pub mod http;
 pub mod opencode;
 pub mod report;
 pub mod runs;
+pub mod terminal;
 
 use opencode_security_shared::{CreateRunRequest, Operation};
 use std::sync::Arc;

@@ -8,6 +8,7 @@ use serde_json::Value;
 pub enum Route {
     Console,
     History,
+    Terminal,
     Run(String),
     RunReport(String),
 }
@@ -17,6 +18,9 @@ pub fn parse_route(path: &str) -> Route {
     let path = path.trim_end_matches('/');
     if path == "/history" {
         return Route::History;
+    }
+    if path == "/terminal" {
+        return Route::Terminal;
     }
     if let Some(rest) = path.strip_prefix("/runs/") {
         let mut parts = rest.split('/');
@@ -108,6 +112,15 @@ pub struct ConnectionState {
     pub version: Option<String>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct UpdateStatus {
+    pub available: bool,
+    pub current_version: String,
+    pub latest_version: Option<String>,
+    pub download_url: Option<String>,
+    pub mandatory: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ModelOption {
     pub id: String,
@@ -138,6 +151,7 @@ pub struct AppState {
     pub catalog: RwSignal<Catalog>,
     pub prefs: RwSignal<VisualPreferences>,
     pub error: RwSignal<Option<String>>,
+    pub update: RwSignal<UpdateStatus>,
 }
 
 impl AppState {
@@ -147,6 +161,7 @@ impl AppState {
             catalog: RwSignal::new(Catalog::default()),
             prefs: RwSignal::new(load_preferences()),
             error: RwSignal::new(None),
+            update: RwSignal::new(UpdateStatus::default()),
         }
     }
 }

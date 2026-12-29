@@ -5,6 +5,7 @@ pub mod app;
 pub mod components;
 pub mod pages;
 pub mod state;
+pub mod terminal_bridge;
 pub mod view_model;
 
 pub use app::App;
