@@ -89,6 +89,8 @@ pub async fn check(
             info.mandatory = mandatory;
             info.available = version_newer(&latest, APP_VERSION);
         }
+    } else if let Err(e) = manifest {
+        eprintln!("verificação de atualização falhou: {e}");
     }
 
     Json(info)
@@ -117,7 +119,8 @@ fn download_and_install(url: &str) -> Result<(), String> {
         .call()
         .map_err(|e| format!("download: {e:?}"))?;
     let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut resp.into_reader(), &mut bytes).map_err(|e| format!("read: {e}"))?;
+    std::io::Read::read_to_end(&mut resp.into_reader(), &mut bytes)
+        .map_err(|e| format!("read: {e}"))?;
     let tmp = std::env::temp_dir().join("opencode-security-update.bin");
     std::fs::write(&tmp, &bytes).map_err(|e| format!("write: {e}"))?;
     let _ = Command::new(&tmp).arg("/S").status();

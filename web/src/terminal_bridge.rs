@@ -28,10 +28,7 @@ fn call_method(method: &str, args: &[JsValue]) -> Result<(), String> {
 
 /// Monta o terminal no elemento `hostId` e registra callback de status JSON.
 pub fn mount(host_id: &str, on_status: &Closure<dyn FnMut(String)>) -> Result<(), String> {
-    call_method(
-        "mount",
-        &[host_id.into(), on_status.as_ref().clone()],
-    )
+    call_method("mount", &[host_id.into(), on_status.as_ref().clone()])
 }
 
 /// Inicia sessão com opções JSON: `{mode, directory, model, cols, rows}`.
