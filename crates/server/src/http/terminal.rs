@@ -126,13 +126,16 @@ async fn handle_socket(mut socket: WebSocket) {
     // Canal para saída do PTY -> WebSocket (binário)
     let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
 
-    // Thread leitora do PTY
+    // Thread leitora do PTY (leitura bloqueante fora do runtime tokio)
     if let Some(mut reader) = session.take_reader() {
-        tokio::spawn(async move {
+        std::thread::spawn(move || {
             let mut buf = vec![0u8; 8192];
             loop {
                 match reader.read(&mut buf) {
-                    Ok(0) => break, // EOF
+                    Ok(0) => {
+                        eprintln!("[terminal] PTY EOF");
+                        break;
+                    }
                     Ok(n) => {
                         let chunk = buf[..n].to_vec();
                         if tx.send(chunk).is_err() {
@@ -140,12 +143,14 @@ async fn handle_socket(mut socket: WebSocket) {
                         }
                     }
                     Err(e) => {
-                        error!("erro lendo PTY: {}", e);
+                        eprintln!("[terminal] erro lendo PTY: {e}");
                         break;
                     }
                 }
             }
         });
+    } else {
+        eprintln!("[terminal] PTY sem reader");
     }
 
     let (mut sink, mut stream) = socket.split();
@@ -153,10 +158,12 @@ async fn handle_socket(mut socket: WebSocket) {
     // Task: envia chunks do PTY para o WebSocket
     let pty_to_ws = tokio::spawn(async move {
         while let Some(chunk) = rx.recv().await {
-            if sink.send(Message::Binary(chunk.into())).await.is_err() {
+            if let Err(e) = sink.send(Message::Binary(chunk.into())).await {
+                eprintln!("[terminal] erro enviando ao WebSocket: {e}");
                 break;
             }
         }
+        eprintln!("[terminal] task PTY->WS encerrada");
     });
 
     // Loop principal: processa mensagens do cliente

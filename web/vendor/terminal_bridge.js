@@ -43,13 +43,13 @@
     }
 
     function connectWebSocket(options) {
-        console.log('[OscTerminal] conectando WebSocket:', wsUrl);
         if (ws) {
             try { ws.close(); } catch (_) {}
             ws = null;
         }
         const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
         const wsUrl = `${proto}//${location.host}/api/terminal/ws`;
+        console.log('[OscTerminal] conectando WebSocket:', wsUrl);
         ws = new WebSocket(wsUrl);
         ws.binaryType = 'arraybuffer';
 
