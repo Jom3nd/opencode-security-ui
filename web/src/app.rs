@@ -19,6 +19,7 @@ pub fn App() -> impl IntoView {
     let route_state = provide_route_state();
     let settings_open = RwSignal::new(false);
     let selected_model = RwSignal::new(String::new());
+    let update_executed = RwSignal::new(false);
     provide_context(selected_model);
 
     // Sincroniza botão voltar/avançar do navegador com o sinal de rota.
@@ -79,29 +80,45 @@ pub fn App() -> impl IntoView {
                 state.catalog.update(|c| c.integrations = parsed);
             }
             if let Ok(update) = api::app_update().await {
+                let available = update
+                    .get("available")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let latest_version = update
+                    .get("latest_version")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let download_url = update
+                    .get("download_url")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let mandatory = update
+                    .get("mandatory")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let url_for_auto = download_url.clone();
                 state.update.set(UpdateStatus {
-                    available: update
-                        .get("available")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false),
+                    available,
                     current_version: update
                         .get("current_version")
                         .and_then(|v| v.as_str())
                         .unwrap_or("")
                         .to_string(),
-                    latest_version: update
-                        .get("latest_version")
-                        .and_then(|v| v.as_str())
-                        .map(|s| s.to_string()),
-                    download_url: update
-                        .get("download_url")
-                        .and_then(|v| v.as_str())
-                        .map(|s| s.to_string()),
-                    mandatory: update
-                        .get("mandatory")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false),
+                    latest_version,
+                    download_url,
+                    mandatory,
                 });
+                // Atualiza automaticamente e silenciosamente ao iniciar, se houver nova versão.
+                if available
+                    && !url_for_auto.as_deref().unwrap_or("").is_empty()
+                    && !update_executed.get()
+                {
+                    update_executed.set(true);
+                    let url = url_for_auto.unwrap_or_default();
+                    spawn_local(async move {
+                        let _ = api::app_update_execute(&url).await;
+                    });
+                }
             }
         });
     });
