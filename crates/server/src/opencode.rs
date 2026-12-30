@@ -8,6 +8,15 @@ use serde_json::Value;
 use std::time::Duration;
 
 const JSON: &str = "application/json";
+const REQUIRED_COMMANDS: [&str; 5] = [
+    "opencode-security-scan",
+    "opencode-security-changes",
+    "opencode-security-deps",
+    "opencode-security-patch",
+    "opencode-security-refresh",
+];
+const COMMANDS_RETRY_ATTEMPTS: u32 = 30;
+const COMMANDS_RETRY_DELAY_MS: u64 = 300;
 
 /// Cliente da API OpenCode. A credencial é opcional e nunca sai do servidor.
 pub struct OpenCodeClient {
@@ -126,18 +135,31 @@ impl OpenCodeClient {
         self.get_json("/api/info").await
     }
 
+    /// Consulta comandos com retry: o OpenCode carrega comandos globais de forma
+    /// assíncrona por localização, então respostas iniciais podem vir incompletas.
+    async fn get_commands(&self, path: &str) -> Result<Value, ServerError> {
+        for attempt in 0..=COMMANDS_RETRY_ATTEMPTS {
+            let value = self.get_json(path).await?;
+            if commands_complete(&value) || attempt == COMMANDS_RETRY_ATTEMPTS {
+                return Ok(value);
+            }
+            tokio::time::sleep(Duration::from_millis(COMMANDS_RETRY_DELAY_MS)).await;
+        }
+        unreachable!()
+    }
+
     /// `GET /api/command`.
     pub async fn list_commands(&self) -> Result<Value, ServerError> {
-        self.get_json("/api/command").await
+        self.get_commands("/api/command").await
     }
 
     /// `GET /api/command?location[directory]=...`.
     pub async fn list_commands_at(&self, directory: &str) -> Result<Value, ServerError> {
-        self.get_json(&format!(
+        let path = format!(
             "/api/command?location%5Bdirectory%5D={}",
             urlencoding::encode(directory)
-        ))
-        .await
+        );
+        self.get_commands(&path).await
     }
 
     /// `GET /api/integration`.
@@ -321,6 +343,30 @@ impl OpenCodeClient {
     }
 }
 
+/// Indica se a resposta de `/api/command` contém os cinco comandos obrigatórios.
+fn commands_complete(value: &Value) -> bool {
+    let items = value.as_array().map(Vec::as_slice).or_else(|| {
+        value
+            .get("data")
+            .and_then(|v| v.as_array())
+            .map(Vec::as_slice)
+    });
+    let Some(items) = items else {
+        return false;
+    };
+    let names: Vec<&str> = items
+        .iter()
+        .filter_map(|item| {
+            item.as_str()
+                .or_else(|| item.get("name").and_then(|v| v.as_str()))
+        })
+        .map(|name| name.trim_start_matches('/'))
+        .collect();
+    REQUIRED_COMMANDS
+        .iter()
+        .all(|required| names.iter().any(|name| name == required))
+}
+
 /// DTO de especificação de comando repassado ao cliente (sem nomes vindos do browser).
 #[derive(Debug, Clone, Serialize)]
 pub struct CommandSpecDto {
@@ -382,6 +428,21 @@ fn redact_json_field(text: &str, field: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commands_complete_requires_all_five() {
+        let all = serde_json::json!({
+            "data": REQUIRED_COMMANDS.map(|n| serde_json::json!({ "name": n }))
+        });
+        assert!(commands_complete(&all));
+        let partial = serde_json::json!({
+            "data": [{ "name": "/init" }, { "name": "opencode-security-scan" }]
+        });
+        assert!(!commands_complete(&partial));
+        let empty = serde_json::json!({ "data": [] });
+        assert!(!commands_complete(&empty));
+        assert!(!commands_complete(&serde_json::json!(null)));
+    }
 
     #[test]
     fn redacts_authorization_and_keys() {
